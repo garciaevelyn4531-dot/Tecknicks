@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { HelpCircle, Loader2 } from 'lucide-react';
-import { loadPageContent, DEFAULT_FAQ, FaqItem } from '@/lib/pageContentStore';
+import { loadPageContent, subscribePageContent, DEFAULT_FAQ, FaqItem } from '@/lib/pageContentStore';
 
 export default function FAQ() {
   const [faqSections, setFaqSections] = useState<FaqItem[]>(DEFAULT_FAQ);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribePageContent<FaqItem[]>('faq', data => {
+      if (Array.isArray(data)) setFaqSections(data);
+    });
     loadPageContent<FaqItem[]>('faq', DEFAULT_FAQ)
-      .then((d) => setFaqSections(Array.isArray(d) ? d : DEFAULT_FAQ))
-      .finally(() => setLoading(false));
+      .then((d) => { if (active) setFaqSections(Array.isArray(d) ? d : DEFAULT_FAQ); })
+      .catch(error => console.error('Failed to load FAQ:', error))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   return (

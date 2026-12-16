@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { loadPlatformSetting, savePlatformSetting } from '@/lib/contentStore';
 
 export interface SpinSegment {
   label: string;
@@ -29,13 +30,13 @@ export interface MagicBoxConfig {
   tiers: MagicBoxTier[];
 }
 
-const DEFAULT_CHECKIN: CheckInConfig = {
+export const DEFAULT_CHECKIN: CheckInConfig = {
   enabled: false,
   intervalHours: 24,
   reward: 1,
 };
 
-const DEFAULT_SPIN: SpinConfig = {
+export const DEFAULT_SPIN: SpinConfig = {
   enabled: false,
   segments: [
     { label: '$0.50', amount: 0.5, color: '#f59e0b' },
@@ -47,7 +48,7 @@ const DEFAULT_SPIN: SpinConfig = {
   ],
 };
 
-const DEFAULT_MAGIC_BOX: MagicBoxConfig = {
+export const DEFAULT_MAGIC_BOX: MagicBoxConfig = {
   enabled: false,
   tiers: [
     { name: 'Bronze', amount: 0.5, color: '#cd7f32', icon: '🥉' },
@@ -57,36 +58,27 @@ const DEFAULT_MAGIC_BOX: MagicBoxConfig = {
 };
 
 export async function getCheckInConfig(): Promise<CheckInConfig> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'checkin_config').single();
-  if (data?.value) return data.value as unknown as CheckInConfig;
-  return DEFAULT_CHECKIN;
+  return loadPlatformSetting('checkin_config', DEFAULT_CHECKIN);
 }
 
 export async function saveCheckInConfig(config: CheckInConfig) {
-  const { error } = await supabase.from('platform_settings').upsert({ key: 'checkin_config', value: config as any, updated_at: new Date().toISOString() });
-  if (error) console.error('Failed to save checkin config:', error);
+  await savePlatformSetting('checkin_config', config);
 }
 
 export async function getSpinConfig(): Promise<SpinConfig> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'spin_config').single();
-  if (data?.value) return data.value as unknown as SpinConfig;
-  return DEFAULT_SPIN;
+  return loadPlatformSetting('spin_config', DEFAULT_SPIN);
 }
 
 export async function saveSpinConfig(config: SpinConfig) {
-  const { error } = await supabase.from('platform_settings').upsert({ key: 'spin_config', value: config as any, updated_at: new Date().toISOString() });
-  if (error) console.error('Failed to save spin config:', error);
+  await savePlatformSetting('spin_config', config);
 }
 
 export async function getMagicBoxConfig(): Promise<MagicBoxConfig> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'magic_box_config').single();
-  if (data?.value) return data.value as unknown as MagicBoxConfig;
-  return DEFAULT_MAGIC_BOX;
+  return loadPlatformSetting('magic_box_config', DEFAULT_MAGIC_BOX);
 }
 
 export async function saveMagicBoxConfig(config: MagicBoxConfig) {
-  const { error } = await supabase.from('platform_settings').upsert({ key: 'magic_box_config', value: config as any, updated_at: new Date().toISOString() });
-  if (error) console.error('Failed to save magic box config:', error);
+  await savePlatformSetting('magic_box_config', config);
 }
 
 // Check if user can claim an event

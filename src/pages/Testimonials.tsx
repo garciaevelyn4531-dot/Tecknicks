@@ -9,7 +9,7 @@ import clients4 from '@/assets/testimonials/clients-4.png';
 import clients5 from '@/assets/testimonials/clients-5.png';
 import clients6 from '@/assets/testimonials/clients-6.png';
 import clients7 from '@/assets/testimonials/clients-7.png';
-import { fetchAllTestimonialMedia, type TestimonialMediaMap } from '@/lib/testimonialMediaStore';
+import { fetchAllTestimonialMedia, subscribeTestimonialMedia, type TestimonialMediaMap } from '@/lib/testimonialMediaStore';
 
 type CardKind = 'quote' | 'results';
 
@@ -97,7 +97,12 @@ export default function Testimonials() {
   const [media, setMedia] = useState<TestimonialMediaMap>({});
 
   useEffect(() => {
-    fetchAllTestimonialMedia().then(setMedia).catch(() => undefined);
+    let active = true;
+    const unsubscribe = subscribeTestimonialMedia(setMedia);
+    fetchAllTestimonialMedia()
+      .then(items => { if (active) setMedia(items); })
+      .catch(error => console.error('Failed to load testimonial media:', error));
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const slotUrl = (slotKey: string, kind: 'logo' | 'avatar') =>

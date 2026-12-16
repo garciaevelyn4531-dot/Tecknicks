@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { readPlatformSetting, savePlatformSetting, subscribePlatformSetting, uploadPlatformMedia } from '@/lib/contentStore';
 
 export interface TermsSection { title: string; items: string[] }
 export interface FaqItem { question: string; answer: string | string[] }
@@ -21,6 +22,7 @@ export interface AboutContent {
 }
 
 export type PageKey = 'terms' | 'faq' | 'about';
+const PAGE_SETTING_KEY = (page: PageKey) => `page_${page}`;
 
 export const DEFAULT_TERMS: TermsSection[] = [
   { title: 'I. Drive Traffic', items: [
@@ -88,26 +90,29 @@ export const DEFAULT_ABOUT: AboutContent = {
 };
 
 export async function loadPageContent<T>(page: PageKey, fallback: T): Promise<T> {
+  const saved = await readPlatformSetting<T>(PAGE_SETTING_KEY(page));
+  if (saved.found) return saved.value as T;
+
   const { data, error } = await supabase.from('page_content').select('data').eq('page', page).maybeSingle();
-  if (error || !data) return fallback;
+  if (error) {
+    console.error(`Failed to load ${page} content:`, error);
+    return fallback;
+  }
+  if (!data) return fallback;
   return (data.data as T) ?? fallback;
 }
 
 export async function savePageContent<T>(page: PageKey, data: T): Promise<void> {
-  const { data: res, error } = await supabase.functions.invoke('admin-page-content', {
-    body: {
-      page,
-      data,
-    },
+  await savePlatformSetting(PAGE_SETTING_KEY(page), data);
+}
+
+export function subscribePageContent<T>(page: PageKey, onChange: (data: T) => void): () => void {
+  return subscribePlatformSetting<T>(PAGE_SETTING_KEY(page), (data) => {
+    if (data !== undefined) onChange(data);
   });
-  if (error) throw error;
-  if (res && (res as any).success === false) throw new Error((res as any).error || 'Save failed');
 }
 
 export async function uploadPageImage(file: File): Promise<string> {
-  const ext = file.name.split('.').pop() || 'jpg';
-  const path = `page-content/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from('platform-assets').upload(path, file, { upsert: false, contentType: file.type });
-  if (error) throw error;
-  return supabase.storage.from('platform-assets').getPublicUrl(path).data.publicUrl;
+  const upload = await uploadPlatformMedia(file, 'about');
+  return upload.url;
 }

@@ -1,7 +1,8 @@
 // Wallet page
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { getWalletAddresses } from '@/lib/userStore';
+import { getWalletAddresses, loadWalletAddresses, type DepositWalletAddresses } from '@/lib/userStore';
+import { subscribePlatformSetting } from '@/lib/contentStore';
 import { addTransaction, loadTransactions, type Transaction } from '@/lib/transactionStore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,8 +17,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { fetchProfile, type ProfileData } from '@/lib/profileStore';
 import { useBalance } from '@/context/BalanceContext';
 
-const getCryptoOptions = () => {
-  const addrs = getWalletAddresses();
+const getCryptoOptions = (addrs = getWalletAddresses()) => {
   return [
     { id: 'btc', name: 'Bitcoin (BTC)', symbol: 'BTC', address: addrs.btc, icon: '₿' },
     { id: 'eth', name: 'Ethereum (ETH)', symbol: 'ETH', address: addrs.eth, icon: 'Ξ' },
@@ -47,6 +47,20 @@ export default function WalletPage() {
   const [view, setView] = useState<'main' | 'deposit' | 'withdraw'>('main');
   const [cloudProfile, setCloudProfile] = useState<ProfileData | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [walletAddresses, setWalletAddresses] = useState<DepositWalletAddresses>(getWalletAddresses);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribePlatformSetting<Partial<DepositWalletAddresses>>('wallet_addresses', value => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        setWalletAddresses(current => ({ ...current, ...value }));
+      }
+    });
+    loadWalletAddresses()
+      .then(addresses => { if (active) setWalletAddresses(addresses); })
+      .catch(error => console.error('Failed to load deposit wallet addresses:', error));
+    return () => { active = false; unsubscribe(); };
+  }, []);
 
   // Deposit state
   const [depositCrypto, setDepositCrypto] = useState('');
@@ -137,7 +151,7 @@ export default function WalletPage() {
   const balance = balanceLoaded ? globalBalance : (cloudProfile?.balance ?? 0);
   const onHoldBalance = balanceLoaded ? globalOnHold : (cloudProfile?.on_hold_balance ?? 0);
   const userTxPassword = cloudProfile?.transaction_password ?? '';
-  const depositCryptoData = getCryptoOptions().find(c => c.id === depositCrypto);
+  const depositCryptoData = getCryptoOptions(walletAddresses).find(c => c.id === depositCrypto);
 
   const handleCopyAddress = (address: string) => {
     navigator.clipboard.writeText(address);
@@ -160,7 +174,7 @@ export default function WalletPage() {
       toast.error('Please fill all fields and upload proof of payment');
       return;
     }
-    const cryptoData = getCryptoOptions().find(c => c.id === depositCrypto);
+    const cryptoData = getCryptoOptions(walletAddresses).find(c => c.id === depositCrypto);
     await addTransaction({
       id: Date.now().toString(),
       userId: user.id,
@@ -194,7 +208,7 @@ export default function WalletPage() {
       toast.error('Invalid transaction password');
       return;
     }
-    const cryptoData = getCryptoOptions().find(c => c.id === withdrawCrypto);
+    const cryptoData = getCryptoOptions(walletAddresses).find(c => c.id === withdrawCrypto);
     const wallet = savedWallets.find(w => w.id === selectedSavedWallet);
     await addTransaction({
       id: Date.now().toString(),
@@ -253,7 +267,7 @@ export default function WalletPage() {
               <Select value={depositCrypto} onValueChange={setDepositCrypto}>
                 <SelectTrigger><SelectValue placeholder="Choose a cryptocurrency" /></SelectTrigger>
                 <SelectContent>
-                  {getCryptoOptions().map(c => (
+                  {getCryptoOptions(walletAddresses).map(c => (
                     <SelectItem key={c.id} value={c.id}>
                       <span className="flex items-center gap-2"><span className="text-lg">{c.icon}</span> {c.name}</span>
                     </SelectItem>
@@ -324,7 +338,7 @@ export default function WalletPage() {
               <Select value={withdrawCrypto} onValueChange={setWithdrawCrypto}>
                 <SelectTrigger><SelectValue placeholder="Choose a cryptocurrency" /></SelectTrigger>
                 <SelectContent>
-                  {getCryptoOptions().map(c => (
+                  {getCryptoOptions(walletAddresses).map(c => (
                     <SelectItem key={c.id} value={c.id}>
                       <span className="flex items-center gap-2"><span className="text-lg">{c.icon}</span> {c.name}</span>
                     </SelectItem>
@@ -491,7 +505,7 @@ export default function WalletPage() {
                   <Select value={newWalletCrypto} onValueChange={setNewWalletCrypto}>
                     <SelectTrigger><SelectValue placeholder="Select crypto" /></SelectTrigger>
                     <SelectContent>
-                      {getCryptoOptions().map(c => (
+                      {getCryptoOptions(walletAddresses).map(c => (
                         <SelectItem key={c.id} value={c.id}>
                           <span className="flex items-center gap-2"><span>{c.icon}</span> {c.name}</span>
                         </SelectItem>
@@ -513,7 +527,7 @@ export default function WalletPage() {
         ) : (
           <div className="space-y-2">
             {savedWallets.map(w => {
-              const crypto = getCryptoOptions().find(c => c.id === w.crypto);
+              const crypto = getCryptoOptions(walletAddresses).find(c => c.id === w.crypto);
               return (
                 <div key={w.id} className="flex items-center justify-between p-2.5 rounded-lg border-2 bg-muted/20">
                   <div className="flex items-center gap-2.5">

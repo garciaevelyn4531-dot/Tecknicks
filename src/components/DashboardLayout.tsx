@@ -19,7 +19,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { NavLink } from '@/components/NavLink';
-import { LayoutDashboard, Send, FileText, UserCircle, LogOut, Bell, Wallet, Menu, ArrowLeft } from 'lucide-react';
+import { LayoutDashboard, Send, FileText, UserCircle, LogOut, Bell, Wallet, Menu, ArrowLeft, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { MEMBERSHIP_LABELS } from '@/types/membership';
@@ -31,8 +31,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import logoDark from '@/assets/logo-dark.png';
+import { loadPlatformSetting, subscribePlatformSetting } from '@/lib/contentStore';
 
 const menuItems = [
   { title: 'Home', url: '/dashboard', icon: LayoutDashboard },
@@ -249,6 +250,21 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
+  const [maintenanceMode, setMaintenanceMode] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribePlatformSetting<boolean>('maintenance_mode', value => {
+      if (typeof value === 'boolean') setMaintenanceMode(value);
+    });
+    loadPlatformSetting<boolean>('maintenance_mode', false)
+      .then(value => { if (active) setMaintenanceMode(value === true); })
+      .catch(error => {
+        console.error('Failed to load maintenance mode:', error);
+        if (active) setMaintenanceMode(false);
+      });
+    return () => { active = false; unsubscribe(); };
+  }, []);
 
   const handleDesktopLogout = async () => {
     await logout();
@@ -273,6 +289,21 @@ export default function DashboardLayout() {
       </Button>
     </div>
   );
+
+  const isPlatformAdmin = user?.role === 'admin';
+  if (maintenanceMode === null) {
+    return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+  }
+  if (maintenanceMode && !isPlatformAdmin) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <img src={logoDark} alt="Teknicks" className="h-12 object-contain" />
+        <h1 className="text-2xl font-bold">Platform maintenance</h1>
+        <p className="max-w-md text-muted-foreground">The user platform is temporarily unavailable while maintenance is in progress. Please try again later.</p>
+        <Button variant="outline" onClick={handleDesktopLogout}>Sign out</Button>
+      </div>
+    );
+  }
 
   // Mobile: bottom nav with dark sidebar-colored bar
   if (isMobile) {

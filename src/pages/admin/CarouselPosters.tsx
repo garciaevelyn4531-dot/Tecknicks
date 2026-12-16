@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Plus, Trash2, Edit, Image as ImageIcon, Star, Heart, Eye } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { toast } from 'sonner';
-import { getCarouselProducts, saveCarouselProducts, MEMBERSHIP_LEVELS, type CarouselProduct, type ContentMembershipLevel } from '@/lib/contentStore';
+import { getCarouselProducts, loadAllLevelCarouselProducts, saveCarouselProducts, subscribeCarouselProducts, uploadPlatformMedia, MEMBERSHIP_LEVELS, type CarouselProduct, type ContentMembershipLevel } from '@/lib/contentStore';
 
 const brandColors: Record<string, string> = {
   SHEIN: '0 0% 10%', Amazon: '33 100% 50%', Walmart: '210 80% 45%',
@@ -33,31 +33,61 @@ export default function CarouselPosters() {
   });
   const [editProduct, setEditProduct] = useState<CarouselProduct | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [savingProducts, setSavingProducts] = useState(false);
   const [form, setForm] = useState({ title: '', image: '', price: '', brand: '', tag: '', rating: '', reviews: '', likes: '', sold: '' });
   const fileRef = useRef<HTMLInputElement>(null);
   const editFileRef = useRef<HTMLInputElement>(null);
 
   const products = productsByLevel[activeLevel];
 
-  const persist = (items: CarouselProduct[]) => {
-    const updated = { ...productsByLevel, [activeLevel]: items };
-    setProductsByLevel(updated);
-    saveCarouselProducts(items, activeLevel);
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = MEMBERSHIP_LEVELS.map(level =>
+      subscribeCarouselProducts(level, products => {
+        setProductsByLevel(current => ({ ...current, [level]: products }));
+      })
+    );
+    loadAllLevelCarouselProducts()
+      .then((loaded) => { if (active) setProductsByLevel(loaded); })
+      .catch((error) => {
+        console.error('Failed to load carousel products:', error);
+        toast.error(error instanceof Error ? error.message : 'Failed to load carousel products');
+      });
+    return () => {
+      active = false;
+      unsubscribe.forEach(unsubscribeLevel => unsubscribeLevel());
+    };
+  }, []);
+
+  const persist = async (items: CarouselProduct[], level = activeLevel) => {
+    setSavingProducts(true);
+    try {
+      await saveCarouselProducts(items, level);
+      setProductsByLevel(current => ({ ...current, [level]: items }));
+    } finally {
+      setSavingProducts(false);
+    }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'add' | 'edit') => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'add' | 'edit') => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = reader.result as string;
+    setUploadingImage(true);
+    try {
+      const { url } = await uploadPlatformMedia(file, 'carousel-posters');
       if (target === 'add') setForm(p => ({ ...p, image: url }));
       else if (editProduct) setEditProduct({ ...editProduct, image: url });
-    };
-    reader.readAsDataURL(file);
+      toast.success('Carousel image uploaded');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Image upload failed');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
   };
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (!form.title.trim()) { toast.error('Title required'); return; }
     const product: CarouselProduct = {
       id: Date.now(), title: form.title.trim(), image: form.image,
@@ -65,20 +95,35 @@ export default function CarouselPosters() {
       tag: form.tag || 'NEW', rating: parseFloat(form.rating) || 4.5,
       reviews: parseInt(form.reviews) || 0, likes: parseInt(form.likes) || 0, sold: parseInt(form.sold) || 0,
     };
-    persist([...products, product]);
-    toast.success(`Product added to ${levelLabels[activeLevel]} carousel`);
-    setForm({ title: '', image: '', price: '', brand: '', tag: '', rating: '', reviews: '', likes: '', sold: '' });
-    setAddOpen(false);
+    try {
+      await persist([...products, product]);
+      toast.success(`Product added to ${levelLabels[activeLevel]} carousel`);
+      setForm({ title: '', image: '', price: '', brand: '', tag: '', rating: '', reviews: '', likes: '', sold: '' });
+      setAddOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to add carousel product');
+    }
   };
 
-  const handleEditSave = () => {
+  const handleEditSave = async () => {
     if (!editProduct) return;
-    persist(products.map(p => p.id === editProduct.id ? editProduct : p));
-    toast.success('Product updated');
-    setEditProduct(null);
+    try {
+      await persist(products.map(p => p.id === editProduct.id ? editProduct : p));
+      toast.success('Product updated');
+      setEditProduct(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to save carousel product');
+    }
   };
 
-  const handleDelete = (id: number) => { persist(products.filter(p => p.id !== id)); toast.success('Product removed'); };
+  const handleDelete = async (id: number, level: ContentMembershipLevel) => {
+    try {
+      await persist(productsByLevel[level].filter(p => p.id !== id), level);
+      toast.success('Product removed');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove carousel product');
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -94,7 +139,7 @@ export default function CarouselPosters() {
               </div>
             </AccordionTrigger>
             <AccordionContent className="px-4 pb-4">
-              <Button className="gap-2 mb-4" size="sm" onClick={() => { setActiveLevel(level); setAddOpen(true); }}><Plus className="h-4 w-4" /> Add Product</Button>
+              <Button className="gap-2 mb-4" size="sm" disabled={savingProducts} onClick={() => { setActiveLevel(level); setAddOpen(true); }}><Plus className="h-4 w-4" /> Add Product</Button>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {productsByLevel[level].map(p => (
@@ -119,7 +164,7 @@ export default function CarouselPosters() {
                     </div>
                     <div className="border-t flex">
                       <button onClick={() => { setActiveLevel(level); setEditProduct({ ...p }); }} className="flex-1 py-2 flex items-center justify-center text-xs text-muted-foreground hover:bg-muted/50 transition-colors gap-1"><Edit className="h-3.5 w-3.5" /> Edit</button>
-                      <button onClick={() => { setActiveLevel(level); handleDelete(p.id); }} className="flex-1 py-2 flex items-center justify-center text-xs text-destructive hover:bg-destructive/10 border-l transition-colors gap-1"><Trash2 className="h-3.5 w-3.5" /> Delete</button>
+                      <button disabled={savingProducts} onClick={() => void handleDelete(p.id, level)} className="flex-1 py-2 flex items-center justify-center text-xs text-destructive hover:bg-destructive/10 border-l transition-colors gap-1 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /> Delete</button>
                     </div>
                   </div>
                 ))}
@@ -141,7 +186,7 @@ export default function CarouselPosters() {
               <Label className="text-xs">Image URL</Label>
               <Input value={form.image} onChange={e => setForm(p => ({ ...p, image: e.target.value }))} placeholder="https://..." />
               <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => handleFileUpload(e, 'add')} />
-              <Button size="sm" variant="outline" className="text-xs w-full" onClick={() => fileRef.current?.click()}>Upload Image</Button>
+              <Button size="sm" variant="outline" className="text-xs w-full" disabled={uploadingImage} onClick={() => fileRef.current?.click()}>Upload Image</Button>
             </div>
             {form.image && <div className="rounded-lg overflow-hidden h-32 bg-muted"><img src={form.image} alt="Preview" className="w-full h-full object-cover" /></div>}
             <div className="grid grid-cols-2 gap-3">
@@ -158,7 +203,7 @@ export default function CarouselPosters() {
               <div className="space-y-1"><Label className="text-xs">Sold</Label><Input type="number" min="0" value={form.sold} onChange={e => setForm(p => ({ ...p, sold: e.target.value }))} /></div>
             </div>
           </div>
-          <DialogFooter><Button variant="outline" size="sm" onClick={() => setAddOpen(false)}>Cancel</Button><Button size="sm" onClick={handleAdd}>Add Product</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" size="sm" disabled={savingProducts || uploadingImage} onClick={() => setAddOpen(false)}>Cancel</Button><Button size="sm" disabled={savingProducts || uploadingImage} onClick={handleAdd}>Add Product</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -173,7 +218,7 @@ export default function CarouselPosters() {
                 <Label className="text-xs">Image URL</Label>
                 <Input value={editProduct.image} onChange={e => setEditProduct({ ...editProduct, image: e.target.value })} />
                 <input ref={editFileRef} type="file" accept="image/*" className="hidden" onChange={e => handleFileUpload(e, 'edit')} />
-                <Button size="sm" variant="outline" className="text-xs w-full" onClick={() => editFileRef.current?.click()}>Upload Image</Button>
+                <Button size="sm" variant="outline" className="text-xs w-full" disabled={uploadingImage} onClick={() => editFileRef.current?.click()}>Upload Image</Button>
               </div>
               {editProduct.image && <div className="rounded-lg overflow-hidden h-32 bg-muted"><img src={editProduct.image} alt="Preview" className="w-full h-full object-cover" /></div>}
               <div className="grid grid-cols-2 gap-3">
@@ -191,7 +236,7 @@ export default function CarouselPosters() {
               </div>
             </div>
           )}
-          <DialogFooter><Button className="w-full" onClick={handleEditSave}>Save Changes</Button></DialogFooter>
+          <DialogFooter><Button className="w-full" disabled={savingProducts || uploadingImage} onClick={handleEditSave}>Save Changes</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

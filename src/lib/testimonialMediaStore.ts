@@ -27,6 +27,18 @@ export async function fetchAllTestimonialMedia(): Promise<TestimonialMediaMap> {
   return map;
 }
 
+export function subscribeTestimonialMedia(onChange: (media: TestimonialMediaMap) => void): () => void {
+  const channel = supabase
+    .channel('testimonial-media-changes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'testimonial_media' }, () => {
+      fetchAllTestimonialMedia()
+        .then(onChange)
+        .catch(error => console.error('Failed to refresh testimonial media:', error));
+    })
+    .subscribe();
+  return () => { void supabase.removeChannel(channel); };
+}
+
 export async function uploadTestimonialMedia(
   slotKey: string,
   kind: TestimonialMediaKind,

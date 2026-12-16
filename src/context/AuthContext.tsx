@@ -6,6 +6,7 @@ import { getSuperAdmin, loadTrialBonusEnabled, loadTrialBonusAmount, SUPER_ADMIN
 import { detectAndUpdateLocation } from '@/lib/geoLocation';
 import { resolveLoginTarget } from '@/lib/authLoginResolver';
 import { fetchProfile } from '@/lib/profileStore';
+import { loadPlatformSetting } from '@/lib/contentStore';
 import type { Database } from '@/integrations/supabase/types';
 
 interface AuthContextType {
@@ -437,10 +438,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [finishLoading, loadProfile, resetLocalAuthState, signInWithPasswordResilient, startAuthAutoRefresh]);
 
   const signup = useCallback(async (data: { name: string; username: string; email: string; password: string; transactionPassword: string; referralCode?: string; phone?: string }): Promise<{ success: boolean; error?: string }> => {
-    let trialEnabled = true;
-    try { trialEnabled = await loadTrialBonusEnabled(); } catch {}
-    let trialAmount = 300;
-    try { trialAmount = await loadTrialBonusAmount(); } catch {}
+    let trialEnabled: boolean;
+    let trialAmount: number;
+    try {
+      const registrationsAllowed = await loadPlatformSetting<boolean>('allow_registrations', true);
+      if (registrationsAllowed === false) {
+        return { success: false, error: 'New registrations are currently disabled' };
+      }
+      [trialEnabled, trialAmount] = await Promise.all([
+        loadTrialBonusEnabled(),
+        loadTrialBonusAmount(),
+      ]);
+    } catch (error) {
+      console.error('Failed to load registration settings:', error);
+      return { success: false, error: 'Unable to verify registration settings. Please try again.' };
+    }
     const bonus = trialEnabled
       ? { enabled: true, amount: trialAmount }
       : { enabled: false, amount: 0 };

@@ -12,6 +12,7 @@ import { Trash2, Plus, Users, Search, Loader2, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import {
   getCheckInConfig, saveCheckInConfig, getSpinConfig, saveSpinConfig, getMagicBoxConfig, saveMagicBoxConfig,
+  DEFAULT_CHECKIN, DEFAULT_SPIN, DEFAULT_MAGIC_BOX,
   type CheckInConfig, type SpinConfig, type MagicBoxConfig, type SpinSegment, type MagicBoxTier
 } from '@/lib/eventSettingsStore';
 
@@ -79,8 +80,13 @@ export default function EventSettings() {
       setCheckin(c);
       setSpin(s);
       setMagicBox(m);
-      setLoading(false);
-    });
+    }).catch((error) => {
+      console.error('Failed to load event settings:', error);
+      setCheckin(DEFAULT_CHECKIN);
+      setSpin(DEFAULT_SPIN);
+      setMagicBox(DEFAULT_MAGIC_BOX);
+      toast.error('Could not load event settings');
+    }).finally(() => setLoading(false));
     loadAssignedUsers();
   }, []);
 
@@ -174,15 +180,25 @@ export default function EventSettings() {
   if (loading || !checkin || !spin || !magicBox) return <p className="text-sm text-muted-foreground">Loading...</p>;
 
   const saveCheckin = async (updated: CheckInConfig) => {
-    setCheckin(updated);
-    await saveCheckInConfig(updated);
-    toast.success('Check-in settings saved');
+    try {
+      await saveCheckInConfig(updated);
+      setCheckin(updated);
+      toast.success('Check-in settings saved');
+    } catch (error) {
+      console.error('Failed to save check-in settings:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to save check-in settings');
+    }
   };
 
   const saveSpin = async (updated: SpinConfig) => {
-    setSpin(updated);
-    await saveSpinConfig(updated);
-    toast.success('Spin settings saved');
+    try {
+      await saveSpinConfig(updated);
+      setSpin(updated);
+      toast.success('Spin settings saved');
+    } catch (error) {
+      console.error('Failed to save spin settings:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to save spin settings');
+    }
   };
 
   const addSegment = () => {
@@ -201,9 +217,14 @@ export default function EventSettings() {
   };
 
   const saveMBox = async (updated: MagicBoxConfig) => {
-    setMagicBox(updated);
-    await saveMagicBoxConfig(updated);
-    toast.success('Magic Box settings saved');
+    try {
+      await saveMagicBoxConfig(updated);
+      setMagicBox(updated);
+      toast.success('Magic Box settings saved');
+    } catch (error) {
+      console.error('Failed to save Magic Box settings:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to save Magic Box settings');
+    }
   };
 
   const addTier = () => {

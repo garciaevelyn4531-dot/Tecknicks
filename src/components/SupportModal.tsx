@@ -14,6 +14,7 @@ import {
 } from '@/lib/chatStore';
 import { supabase } from '@/integrations/supabase/client';
 import { loadWhatsAppNumber, loadTelegramUsername } from '@/lib/userStore';
+import { subscribePlatformSetting } from '@/lib/contentStore';
 
 interface SupportModalProps {
   open: boolean;
@@ -34,8 +35,27 @@ export default function SupportModal({ open, onOpenChange }: SupportModalProps) 
 
   useEffect(() => {
     if (!open) return;
-    loadWhatsAppNumber().then(setWhatsapp);
-    loadTelegramUsername().then(setTelegramUser);
+    let active = true;
+    const unsubscribe = [
+      subscribePlatformSetting<string>('whatsapp_number', value => {
+        if (typeof value === 'string') setWhatsapp(value.replace(/^"(.*)"$/, '$1'));
+      }),
+      subscribePlatformSetting<string>('telegram_username', value => {
+        if (typeof value === 'string') setTelegramUser(value.replace(/^"(.*)"$/, '$1'));
+      }),
+    ];
+    Promise.all([loadWhatsAppNumber(), loadTelegramUsername()])
+      .then(([number, username]) => {
+        if (active) {
+          setWhatsapp(number);
+          setTelegramUser(username);
+        }
+      })
+      .catch(error => console.error('Failed to load support contact settings:', error));
+    return () => {
+      active = false;
+      unsubscribe.forEach(unsubscribeSetting => unsubscribeSetting());
+    };
   }, [open]);
 
   // For guests, generate a stable session ID

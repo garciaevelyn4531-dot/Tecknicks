@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { loadPageContent, DEFAULT_ABOUT, AboutContent } from '@/lib/pageContentStore';
+import { loadPageContent, subscribePageContent, DEFAULT_ABOUT, AboutContent } from '@/lib/pageContentStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronDown, Search, Monitor, Megaphone, Palette, ShoppingCart, Star, CheckSquare, Square, ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -201,7 +201,15 @@ export default function About() {
   const [activeTab, setActiveTab] = useState<'about' | 'services' | 'team'>('about');
   const [supportOpen, setSupportOpen] = useState(false);
   const [cms, setCms] = useState<AboutContent>(DEFAULT_ABOUT);
-  useEffect(() => { loadPageContent<AboutContent>('about', DEFAULT_ABOUT).then((d) => setCms({ ...DEFAULT_ABOUT, ...d })); }, []);
+  useEffect(() => {
+    let active = true;
+    const applyContent = (content: AboutContent) => setCms({ ...DEFAULT_ABOUT, ...content });
+    const unsubscribe = subscribePageContent<AboutContent>('about', applyContent);
+    loadPageContent<AboutContent>('about', DEFAULT_ABOUT)
+      .then(content => { if (active) applyContent(content); })
+      .catch(error => console.error('Failed to load About content:', error));
+    return () => { active = false; unsubscribe(); };
+  }, []);
 
   return (
     <div className={isDashboard ? 'bg-background' : 'min-h-screen bg-background'}>

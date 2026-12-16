@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { getCarouselProducts } from '@/lib/contentStore';
+import { getCarouselProducts, loadCarouselProducts, subscribeCarouselProducts, type CarouselProduct } from '@/lib/contentStore';
 import { addSubmission, loadUserSubmissions, getTodaySubmissions, getUserSubmissions, getPendingProduct, setPendingProduct, clearPendingProduct, fetchPendingProductFromDB, type PendingProduct } from '@/lib/submissionStore';
 import { getUpgradeTarget, loadUpgradeTargets } from '@/lib/upgradeStore';
 import { fetchProfile, holdFundsForTask, releaseOnHoldFundsToBalance, creditReferrerCloud, invalidateProfileCache, type ProfileData } from '@/lib/profileStore';
@@ -217,6 +217,26 @@ export default function TaskSubmission() {
   // DB-backed total submission count for the user
   const [dbSubmittedCount, setDbSubmittedCount] = useState<number | null>(null);
   const effectiveMembership = (cloudProfile?.membership ?? user?.membership ?? 'normal') as MembershipLevel;
+  const [carouselProducts, setCarouselProducts] = useState<CarouselProduct[]>(() => getCarouselProducts(effectiveMembership));
+
+  useEffect(() => {
+    if (!user?.id) {
+      setCarouselProducts([]);
+      return;
+    }
+
+    let active = true;
+    setCarouselProducts(getCarouselProducts(effectiveMembership));
+    const unsubscribe = subscribeCarouselProducts(effectiveMembership, setCarouselProducts);
+    loadCarouselProducts(effectiveMembership)
+      .then(products => { if (active) setCarouselProducts(products); })
+      .catch(error => console.error('Failed to load carousel products:', error));
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.id, effectiveMembership]);
 
   // Load total submission count from DB so it only resets when admin clears records or deletes the task
   const loadSubmissionCount = useCallback(async (userId: string) => {
@@ -504,7 +524,6 @@ export default function TaskSubmission() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, effectiveMembership, dbAssignment]);
 
-  const carouselProducts = user ? getCarouselProducts(effectiveMembership) : [];
   const userId = user?.id ?? '';
 
   const membershipLimit = MEMBERSHIP_LIMITS[effectiveMembership];

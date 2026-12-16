@@ -14,6 +14,7 @@ import 'country-flag-icons/3x2/flags.css';
 import FloatingSupport from '@/components/FloatingSupport';
 import LanguageSelector from '@/components/LanguageSelector';
 import COUNTRY_CODES from '@/lib/countryCodes';
+import { loadPlatformSetting, subscribePlatformSetting } from '@/lib/contentStore';
 
 function PasswordInput({ id, value, onChange, placeholder, icon: Icon = Lock }: {
   id: string; value: string; onChange: (v: string) => void; placeholder: string; icon?: React.ElementType;
@@ -145,9 +146,24 @@ export default function SignUp() {
   const [confirmTransactionPassword, setConfirmTransactionPassword] = useState('');
   const [referralCode, setReferralCode] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [registrationsAllowed, setRegistrationsAllowed] = useState<boolean | null>(null);
   const { signup, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribePlatformSetting<boolean>('allow_registrations', value => {
+      if (typeof value === 'boolean') setRegistrationsAllowed(value);
+    });
+    loadPlatformSetting<boolean>('allow_registrations', true)
+      .then(value => { if (active) setRegistrationsAllowed(value !== false); })
+      .catch(error => {
+        console.error('Failed to load registration setting:', error);
+        if (active) setRegistrationsAllowed(true);
+      });
+    return () => { active = false; unsubscribe(); };
+  }, []);
 
   React.useEffect(() => {
     if (isAuthenticated) {
@@ -157,6 +173,10 @@ export default function SignUp() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (registrationsAllowed !== true) {
+      toast.error(registrationsAllowed === false ? 'New registrations are currently disabled' : 'Checking registration availability. Please try again shortly.');
+      return;
+    }
     if (!name.trim()) { toast.error('Full name is required'); return; }
     if (!username.trim()) { toast.error('Username is required'); return; }
     if (!email.trim()) { toast.error('Email is required'); return; }
@@ -197,6 +217,9 @@ export default function SignUp() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
+          {registrationsAllowed === false && (
+            <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">New registrations are currently disabled.</p>
+          )}
           {/* Row: Name + Username */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
@@ -282,7 +305,7 @@ export default function SignUp() {
             </label>
           </div>
 
-          <Button type="submit" className="w-full h-10 text-sm font-black tracking-wide rounded-xl shadow-lg">
+          <Button type="submit" disabled={registrationsAllowed !== true} className="w-full h-10 text-sm font-black tracking-wide rounded-xl shadow-lg">
             {t('auth.signUp', 'Sign Up')}
           </Button>
         </form>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { loadPlatformSetting, savePlatformSetting, subscribePlatformSetting } from '@/lib/contentStore';
 
 export interface CheckInMilestone {
   day: number;
@@ -65,7 +66,7 @@ function normalizeActivityData(value: unknown): ActivityData {
 
 interface ActivityContextType {
   data: ActivityData;
-  updateData: (newData: ActivityData) => void;
+  updateData: (newData: ActivityData) => Promise<void>;
 }
 
 const ActivityContext = createContext<ActivityContextType | undefined>(undefined);
@@ -86,6 +87,24 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   }, [data]);
 
   useEffect(() => {
+    let active = true;
+    loadPlatformSetting<unknown>('activity_data', null)
+      .then((saved) => {
+        if (active && saved) setData(normalizeActivityData(saved));
+      })
+      .catch((error) => console.error('Failed to load activity settings:', error));
+
+    const unsubscribe = subscribePlatformSetting<unknown>('activity_data', (saved) => {
+      if (active && saved) setData(normalizeActivityData(saved));
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     const handler = () => {
       try {
         const stored = localStorage.getItem(STORAGE_KEY);
@@ -101,7 +120,13 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <ActivityContext.Provider value={{ data, updateData: setData }}>
+    <ActivityContext.Provider value={{
+      data,
+      updateData: async (newData) => {
+        await savePlatformSetting('activity_data', { ...newData, schemaVersion: ACTIVITY_SCHEMA_VERSION });
+        setData(newData);
+      },
+    }}>
       {children}
     </ActivityContext.Provider>
   );

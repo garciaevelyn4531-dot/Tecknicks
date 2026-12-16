@@ -1,5 +1,6 @@
 import type { User, MembershipLevel } from '@/types/membership';
 import { supabase } from '@/integrations/supabase/client';
+import { loadPlatformSetting, savePlatformSetting } from '@/lib/contentStore';
 
 // Super admin account — cannot be deleted
 const DEFAULT_SUPER_ADMIN: User & { invitationCode: string } = {
@@ -196,7 +197,21 @@ export function getWalletAddresses(): DepositWalletAddresses {
   } catch { return defaultWalletAddresses; }
 }
 
-export function saveWalletAddresses(addresses: DepositWalletAddresses) {
+export async function loadWalletAddresses(): Promise<DepositWalletAddresses> {
+  const saved = await loadPlatformSetting<unknown>('wallet_addresses', null);
+  let value = saved;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { value = null; }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return getWalletAddresses();
+
+  const addresses = { ...defaultWalletAddresses, ...value } as DepositWalletAddresses;
+  localStorage.setItem(WALLET_ADDRESSES_KEY, JSON.stringify(addresses));
+  return addresses;
+}
+
+export async function saveWalletAddresses(addresses: DepositWalletAddresses): Promise<void> {
+  await savePlatformSetting('wallet_addresses', addresses);
   localStorage.setItem(WALLET_ADDRESSES_KEY, JSON.stringify(addresses));
 }
 
@@ -207,19 +222,16 @@ export function getWhatsAppNumber(): string {
   return localStorage.getItem(WHATSAPP_KEY) || '';
 }
 
-export async function saveWhatsAppNumber(number: string) {
+export async function saveWhatsAppNumber(number: string): Promise<void> {
+  await savePlatformSetting('whatsapp_number', number);
   localStorage.setItem(WHATSAPP_KEY, number);
-  await supabase.from('platform_settings').upsert(
-    { key: 'whatsapp_number', value: JSON.stringify(number), updated_at: new Date().toISOString() },
-    { onConflict: 'key' }
-  );
 }
 
 export async function loadWhatsAppNumber(): Promise<string> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'whatsapp_number').maybeSingle();
-  const val = data?.value ? (typeof data.value === 'string' ? data.value : JSON.stringify(data.value)).replace(/^"|"$/g, '') : '';
-  if (val) localStorage.setItem(WHATSAPP_KEY, val);
-  return val;
+  const value = await loadPlatformSetting<unknown>('whatsapp_number', getWhatsAppNumber());
+  const number = typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : '';
+  localStorage.setItem(WHATSAPP_KEY, number);
+  return number;
 }
 
 const TELEGRAM_KEY = 'dm_telegram_username';
@@ -228,19 +240,16 @@ export function getTelegramUsername(): string {
   return localStorage.getItem(TELEGRAM_KEY) || '';
 }
 
-export async function saveTelegramUsername(username: string) {
+export async function saveTelegramUsername(username: string): Promise<void> {
+  await savePlatformSetting('telegram_username', username);
   localStorage.setItem(TELEGRAM_KEY, username);
-  await supabase.from('platform_settings').upsert(
-    { key: 'telegram_username', value: JSON.stringify(username), updated_at: new Date().toISOString() },
-    { onConflict: 'key' }
-  );
 }
 
 export async function loadTelegramUsername(): Promise<string> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'telegram_username').maybeSingle();
-  const val = data?.value ? (typeof data.value === 'string' ? data.value : JSON.stringify(data.value)).replace(/^"|"$/g, '') : '';
-  if (val) localStorage.setItem(TELEGRAM_KEY, val);
-  return val;
+  const value = await loadPlatformSetting<unknown>('telegram_username', getTelegramUsername());
+  const username = typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : '';
+  localStorage.setItem(TELEGRAM_KEY, username);
+  return username;
 }
 
 // ─── Trial Bonus (global, $250 promo for new signups) ───
@@ -256,19 +265,17 @@ export function getTrialBonusEnabled(): boolean {
 }
 
 export async function saveTrialBonusEnabled(enabled: boolean) {
+  await savePlatformSetting('trial_bonus_enabled', enabled);
   localStorage.setItem(TRIAL_BONUS_KEY, enabled ? '1' : '0');
-  await supabase.from('platform_settings').upsert(
-    { key: 'trial_bonus_enabled', value: JSON.stringify(enabled), updated_at: new Date().toISOString() },
-    { onConflict: 'key' }
-  );
 }
 
 export async function loadTrialBonusEnabled(): Promise<boolean> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'trial_bonus_enabled').maybeSingle();
-  const raw = data?.value;
+  const raw = await loadPlatformSetting<unknown>('trial_bonus_enabled', getTrialBonusEnabled());
   let enabled = true; // default ON
-  if (raw !== undefined && raw !== null) {
-    enabled = raw === true || raw === 'true' || (typeof raw === 'string' && raw.replace(/^"|"$/g, '') === 'true');
+  if (typeof raw === 'boolean') {
+    enabled = raw;
+  } else if (typeof raw === 'string') {
+    enabled = raw.replace(/^"(.*)"$/, '$1').toLowerCase() === 'true';
   }
   localStorage.setItem(TRIAL_BONUS_KEY, enabled ? '1' : '0');
   return enabled;
@@ -280,16 +287,12 @@ export function getTrialBonusAmount(): number {
 }
 
 export async function saveTrialBonusAmount(amount: number) {
+  await savePlatformSetting('trial_bonus_amount', amount);
   localStorage.setItem(TRIAL_BONUS_AMOUNT_KEY, String(amount));
-  await supabase.from('platform_settings').upsert(
-    { key: 'trial_bonus_amount', value: JSON.stringify(amount), updated_at: new Date().toISOString() },
-    { onConflict: 'key' }
-  );
 }
 
 export async function loadTrialBonusAmount(): Promise<number> {
-  const { data } = await supabase.from('platform_settings').select('value').eq('key', 'trial_bonus_amount').maybeSingle();
-  const raw = data?.value;
+  const raw = await loadPlatformSetting<unknown>('trial_bonus_amount', getTrialBonusAmount());
   let amount = DEFAULT_TRIAL_BONUS_AMOUNT;
   if (typeof raw === 'number') amount = raw;
   else if (typeof raw === 'string') {

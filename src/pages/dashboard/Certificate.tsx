@@ -1,31 +1,23 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { ShieldCheck, Loader2 } from 'lucide-react';
-
-interface License {
-  name: string;
-  url: string;
-}
+import { loadBusinessLicenses, subscribeBusinessLicenses, type BusinessLicense } from '@/lib/contentStore';
 
 export default function Certificate() {
-  const [licenses, setLicenses] = useState<License[]>([]);
+  const [licenses, setLicenses] = useState<BusinessLicense[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchLicenses = async () => {
-      const { data } = await supabase.storage.from('certificates').list('licenses', {
-        sortBy: { column: 'created_at', order: 'desc' },
-      });
-      const items = (data || [])
-        .filter(f => !f.name.startsWith('.'))
-        .map(f => ({
-          name: f.name,
-          url: supabase.storage.from('certificates').getPublicUrl(`licenses/${f.name}`).data.publicUrl,
-        }));
-      setLicenses(items);
-      setLoading(false);
-    };
-    fetchLicenses();
+    let active = true;
+    const unsubscribe = subscribeBusinessLicenses(setLicenses);
+    loadBusinessLicenses()
+      .then(items => { if (active) setLicenses(items); })
+      .catch(error => {
+        console.error('Failed to load business licenses:', error);
+        if (active) setLoadError(error instanceof Error ? error.message : 'Failed to load business licenses');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   return (
@@ -42,6 +34,10 @@ export default function Certificate() {
         <div className="flex justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
+      ) : loadError ? (
+        <div className="text-center py-16 rounded-xl border bg-card text-destructive">
+          <p>Unable to load business licenses: {loadError}</p>
+        </div>
       ) : licenses.length === 0 ? (
         <div className="text-center py-16 rounded-xl border bg-card">
           <ShieldCheck className="h-12 w-12 text-muted-foreground/40 mx-auto mb-3" />
@@ -50,7 +46,7 @@ export default function Certificate() {
       ) : (
         <div className="grid gap-4">
           {licenses.map((license) => (
-            <div key={license.name} className="rounded-xl border bg-card overflow-hidden">
+            <div key={license.storagePath || license.url} className="rounded-xl border bg-card overflow-hidden">
               <img
                 src={license.url}
                 alt="Business License"

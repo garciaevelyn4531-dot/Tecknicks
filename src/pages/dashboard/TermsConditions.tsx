@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { loadPageContent, DEFAULT_TERMS, TermsSection } from '@/lib/pageContentStore';
+import { loadPageContent, subscribePageContent, DEFAULT_TERMS, TermsSection } from '@/lib/pageContentStore';
 
 export default function TermsConditions() {
   const navigate = useNavigate();
@@ -10,9 +10,15 @@ export default function TermsConditions() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribePageContent<TermsSection[]>('terms', data => {
+      if (Array.isArray(data)) setSections(data);
+    });
     loadPageContent<TermsSection[]>('terms', DEFAULT_TERMS)
-      .then((d) => setSections(Array.isArray(d) ? d : DEFAULT_TERMS))
-      .finally(() => setLoading(false));
+      .then((d) => { if (active) setSections(Array.isArray(d) ? d : DEFAULT_TERMS); })
+      .catch(error => console.error('Failed to load terms:', error))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   return (

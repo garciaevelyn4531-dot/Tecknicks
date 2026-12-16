@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 
 export interface HomepageContentItem {
   id: string;
@@ -41,40 +42,187 @@ const defaultCarouselProducts: CarouselProduct[] = [
 type MembershipLevel = 'normal' | 'silver' | 'gold' | 'platinum' | 'diamond';
 const MEMBERSHIP_LEVELS: MembershipLevel[] = ['normal', 'silver', 'gold', 'platinum', 'diamond'];
 
-// Keep using localStorage for carousel products for now (they contain no sensitive data and work well sync)
+const CAROUSEL_PRODUCTS_KEY = (level: MembershipLevel) => `carousel_products_${level}`;
+const carouselProductsCache = new Map<MembershipLevel, CarouselProduct[]>();
+
+export async function readPlatformSetting<T>(key: string): Promise<{ found: boolean; value?: T }> {
+  const { data, error } = await supabase
+    .from('platform_settings')
+    .select('value')
+    .eq('key', key)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? { found: true, value: data.value as T } : { found: false };
+}
+
+export async function loadPlatformSetting<T>(key: string, fallback: T): Promise<T> {
+  const setting = await readPlatformSetting<T>(key);
+  return setting.found ? setting.value as T : fallback;
+}
+
+function hasTemporaryImageUrl(value: unknown): boolean {
+  if (typeof value === 'string') return /^(blob:|data:image\/)/i.test(value.trim());
+  if (Array.isArray(value)) return value.some(hasTemporaryImageUrl);
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).some(hasTemporaryImageUrl);
+  }
+  return false;
+}
+
+export async function savePlatformSetting<T>(key: string, value: T): Promise<void> {
+  if (hasTemporaryImageUrl(value)) {
+    throw new Error('Temporary image URLs cannot be saved. Upload the image to platform media first.');
+  }
+
+  const { error } = await supabase
+    .from('platform_settings')
+    .upsert({ key, value: value as Json, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  if (error) throw error;
+}
+
+export function subscribePlatformSetting<T>(key: string, onChange: (value: T | undefined) => void): () => void {
+  const channel = supabase
+    .channel(`platform-setting-${key}-${Math.random().toString(36).slice(2)}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'platform_settings',
+      filter: `key=eq.${key}`,
+    }, (payload) => {
+      if (payload.eventType === 'DELETE') {
+        onChange(undefined);
+        return;
+      }
+      onChange((payload.new as { value: T }).value);
+    })
+    .subscribe();
+
+  return () => { void supabase.removeChannel(channel); };
+}
+
+export interface PlatformMediaUpload {
+  path: string;
+  url: string;
+}
+
+export interface BusinessLicense {
+  name: string;
+  url: string;
+  storagePath?: string;
+  bucket?: string;
+}
+
+export async function uploadPlatformMedia(file: File, folder: string): Promise<PlatformMediaUpload> {
+  if (!file.type.startsWith('image/')) throw new Error('Only image files can be uploaded');
+  const safeFolder = folder.split('/').filter(Boolean).map(part => part.replace(/[^a-zA-Z0-9_-]/g, '')).join('/');
+  if (!safeFolder) throw new Error('Invalid image folder');
+
+  const extension = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '')
+    || file.type.split('/')[1]?.replace(/[^a-z0-9]/g, '')
+    || 'img';
+  const path = `${safeFolder}/${crypto.randomUUID()}.${extension}`;
+  const { error } = await supabase.storage
+    .from('platform-media')
+    .upload(path, file, { upsert: false, contentType: file.type, cacheControl: '31536000' });
+  if (error) throw error;
+
+  return { path, url: supabase.storage.from('platform-media').getPublicUrl(path).data.publicUrl };
+}
+
+export async function removePlatformMedia(path: string): Promise<void> {
+  const { error } = await supabase.storage.from('platform-media').remove([path]);
+  if (error) throw error;
+}
+
+export async function loadBusinessLicenses(): Promise<BusinessLicense[]> {
+  const saved = await readPlatformSetting<BusinessLicense[]>('business_licenses');
+  if (saved.found) return Array.isArray(saved.value) ? saved.value : [];
+
+  const { data, error } = await supabase.storage.from('certificates').list('licenses', {
+    sortBy: { column: 'created_at', order: 'desc' },
+  });
+  if (error) throw error;
+  return (data || []).filter(file => !file.name.startsWith('.')).map(file => ({
+    name: file.name,
+    url: supabase.storage.from('certificates').getPublicUrl(`licenses/${file.name}`).data.publicUrl,
+    storagePath: `licenses/${file.name}`,
+    bucket: 'certificates',
+  }));
+}
+
+export async function saveBusinessLicenses(licenses: BusinessLicense[]): Promise<void> {
+  await savePlatformSetting('business_licenses', licenses);
+}
+
+export function subscribeBusinessLicenses(onChange: (licenses: BusinessLicense[]) => void): () => void {
+  return subscribePlatformSetting<BusinessLicense[]>('business_licenses', (value) => {
+    if (Array.isArray(value)) onChange(value);
+  });
+}
+
 function getCarouselKey(level: MembershipLevel): string {
   return `dm_carousel_products_${level}`;
 }
 
+function sanitizeCarouselProducts(value: unknown): CarouselProduct[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.map((product) => {
+    if (typeof product !== 'object' || product === null) return null;
+    const item = product as CarouselProduct;
+    return {
+      ...item,
+      image: typeof item.image === 'string' && !/^(blob:|data:image\/)/i.test(item.image.trim())
+        ? item.image
+        : '',
+    };
+  }).filter((product): product is CarouselProduct => product !== null);
+}
+
 export function getCarouselProducts(level?: MembershipLevel): CarouselProduct[] {
+  if (level && carouselProductsCache.has(level)) return carouselProductsCache.get(level)!;
   if (!level) {
     try {
       const data = localStorage.getItem('dm_carousel_products');
-      return data ? JSON.parse(data) : defaultCarouselProducts;
+      return data ? sanitizeCarouselProducts(JSON.parse(data)) ?? defaultCarouselProducts : defaultCarouselProducts;
     } catch { return defaultCarouselProducts; }
   }
   try {
     const data = localStorage.getItem(getCarouselKey(level));
-    if (data) return JSON.parse(data);
+    if (data) return sanitizeCarouselProducts(JSON.parse(data)) ?? defaultCarouselProducts;
     const legacy = localStorage.getItem('dm_carousel_products');
-    return legacy ? JSON.parse(legacy) : defaultCarouselProducts;
+    return legacy ? sanitizeCarouselProducts(JSON.parse(legacy)) ?? defaultCarouselProducts : defaultCarouselProducts;
   } catch { return defaultCarouselProducts; }
 }
 
-export function saveCarouselProducts(products: CarouselProduct[], level?: MembershipLevel) {
-  if (level) {
-    localStorage.setItem(getCarouselKey(level), JSON.stringify(products));
-  } else {
-    localStorage.setItem('dm_carousel_products', JSON.stringify(products));
-  }
+export async function loadCarouselProducts(level: MembershipLevel): Promise<CarouselProduct[]> {
+  const saved = await loadPlatformSetting<unknown>(CAROUSEL_PRODUCTS_KEY(level), null);
+  const products = sanitizeCarouselProducts(saved) ?? getCarouselProducts(level);
+  carouselProductsCache.set(level, products);
+  return products;
 }
 
-export function getAllLevelCarouselProducts(): Record<MembershipLevel, CarouselProduct[]> {
-  const result = {} as Record<MembershipLevel, CarouselProduct[]>;
-  for (const level of MEMBERSHIP_LEVELS) {
-    result[level] = getCarouselProducts(level);
-  }
+export function subscribeCarouselProducts(
+  level: MembershipLevel,
+  onChange: (products: CarouselProduct[]) => void,
+): () => void {
+  return subscribePlatformSetting<unknown>(CAROUSEL_PRODUCTS_KEY(level), (value) => {
+    if (value === undefined) return;
+    const products = sanitizeCarouselProducts(value);
+    if (!products) return;
+    carouselProductsCache.set(level, products);
+    onChange(products);
+  });
+}
+
+export async function loadAllLevelCarouselProducts(): Promise<Record<MembershipLevel, CarouselProduct[]>> {
+  const entries = await Promise.all(MEMBERSHIP_LEVELS.map(async level => [level, await loadCarouselProducts(level)] as const));
+  const result = Object.fromEntries(entries) as Record<MembershipLevel, CarouselProduct[]>;
   return result;
+}
+
+export async function saveCarouselProducts(products: CarouselProduct[], level: MembershipLevel): Promise<void> {
+  await savePlatformSetting(CAROUSEL_PRODUCTS_KEY(level), products);
+  carouselProductsCache.set(level, products);
 }
 
 export { MEMBERSHIP_LEVELS, type MembershipLevel as ContentMembershipLevel };

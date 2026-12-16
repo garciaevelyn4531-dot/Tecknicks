@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/context/AuthContext';
 import { Image as ImageIcon, Upload, Trash2, Loader2 } from 'lucide-react';
 import {
   fetchAllTestimonialMedia,
+  subscribeTestimonialMedia,
   uploadTestimonialMedia,
   deleteTestimonialMedia,
   type TestimonialMediaMap,
@@ -114,7 +115,7 @@ export default function TestimonialMedia() {
 
   const isAdmin = user?.role === 'admin';
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     try {
       const m = await fetchAllTestimonialMedia();
       setMedia(m);
@@ -128,11 +129,13 @@ export default function TestimonialMedia() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
-    reload();
-  }, []);
+    const unsubscribe = subscribeTestimonialMedia(setMedia);
+    void reload();
+    return unsubscribe;
+  }, [reload]);
 
   const slotKey = (slot: TestimonialSlot) => `${slot.key}::${slot.kind}`;
 

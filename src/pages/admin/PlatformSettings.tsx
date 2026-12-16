@@ -5,8 +5,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useNavigate } from 'react-router-dom';
-import { getWalletAddresses, saveWalletAddresses, getWhatsAppNumber, saveWhatsAppNumber, getTelegramUsername, saveTelegramUsername, loadWhatsAppNumber, loadTelegramUsername, getTrialBonusEnabled, saveTrialBonusEnabled, loadTrialBonusEnabled, getTrialBonusAmount, saveTrialBonusAmount, loadTrialBonusAmount } from '@/lib/userStore';
+import { getWalletAddresses, loadWalletAddresses, saveWalletAddresses, getWhatsAppNumber, saveWhatsAppNumber, getTelegramUsername, saveTelegramUsername, loadWhatsAppNumber, loadTelegramUsername, getTrialBonusEnabled, saveTrialBonusEnabled, loadTrialBonusEnabled, getTrialBonusAmount, saveTrialBonusAmount, loadTrialBonusAmount, type DepositWalletAddresses } from '@/lib/userStore';
 import { supabase } from '@/integrations/supabase/client';
+import { loadBusinessLicenses, loadPlatformSetting, saveBusinessLicenses, savePlatformSetting, subscribeBusinessLicenses, subscribePlatformSetting, uploadPlatformMedia, type BusinessLicense } from '@/lib/contentStore';
 import { toast } from 'sonner';
 import CarouselPosters from './CarouselPosters';
 import ActivityCharts from './ActivityCharts';
@@ -71,40 +72,72 @@ function CollapsibleSection({ title, subtitle, icon, iconBg, children, defaultOp
 }
 
 function BusinessLicenseSection() {
-  const [licenses, setLicenses] = useState<{ name: string; url: string }[]>([]);
+  const [licenses, setLicenses] = useState<BusinessLicense[]>([]);
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const fetchLicenses = async () => {
     setLoading(true);
-    const { data } = await supabase.storage.from('certificates').list('licenses', { sortBy: { column: 'created_at', order: 'desc' } });
-    const items = (data || []).filter(f => !f.name.startsWith('.')).map(f => ({
-      name: f.name,
-      url: supabase.storage.from('certificates').getPublicUrl(`licenses/${f.name}`).data.publicUrl,
-    }));
-    setLicenses(items);
-    setLoading(false);
+    try {
+      setLicenses(await loadBusinessLicenses());
+    } catch (error) {
+      console.error('Failed to load business licenses:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to load business licenses');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { fetchLicenses(); }, []);
+  useEffect(() => {
+    void fetchLicenses();
+    return subscribeBusinessLicenses(setLicenses);
+  }, []);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) { toast.error('Please upload a JPG or PNG image'); return; }
     setUploading(true);
-    const fileName = `${Date.now()}_${file.name}`;
-    const { error } = await supabase.storage.from('certificates').upload(`licenses/${fileName}`, file);
-    if (error) { toast.error('Upload failed: ' + error.message); }
-    else { toast.success('Business license uploaded'); await fetchLicenses(); }
-    setUploading(false);
-    e.target.value = '';
+    let uploadedPath: string | undefined;
+    try {
+      const uploaded = await uploadPlatformMedia(file, 'licenses');
+      uploadedPath = uploaded.path;
+      const next = [{
+        name: file.name,
+        url: uploaded.url,
+        storagePath: uploaded.path,
+        bucket: 'platform-media',
+      }, ...licenses];
+      await saveBusinessLicenses(next);
+      setLicenses(next);
+      toast.success('Business license uploaded');
+    } catch (error) {
+      if (uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from('platform-media').remove([uploadedPath]);
+        if (cleanupError) console.error('Failed to clean up an unreferenced license upload:', cleanupError);
+      }
+      toast.error('Upload failed: ' + (error instanceof Error ? error.message : 'unknown error'));
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
   };
 
-  const handleDelete = async (name: string) => {
-    const { error } = await supabase.storage.from('certificates').remove([`licenses/${name}`]);
-    if (error) { toast.error('Delete failed'); }
-    else { toast.success('License removed'); setLicenses(prev => prev.filter(l => l.name !== name)); }
+  const handleDelete = async (license: BusinessLicense) => {
+    const next = licenses.filter(item => item !== license);
+    try {
+      await saveBusinessLicenses(next);
+      setLicenses(next);
+      if (license.storagePath) {
+        const bucket = license.bucket === 'certificates' ? 'certificates' : 'platform-media';
+        const { error } = await supabase.storage.from(bucket).remove([license.storagePath]);
+        if (error) throw error;
+      }
+      toast.success('License removed');
+    } catch (error) {
+      console.error('Failed to remove business license:', error);
+      toast.error('Delete failed: ' + (error instanceof Error ? error.message : 'unknown error'));
+    }
   };
 
   return (
@@ -132,7 +165,7 @@ function BusinessLicenseSection() {
                 <img src={l.url} alt={l.name} className="w-full object-contain max-h-[400px]" />
                 <div className="p-2 flex items-center justify-between border-t">
                   <span className="text-xs text-muted-foreground truncate">{l.name}</span>
-                  <button onClick={() => handleDelete(l.name)} className="text-destructive hover:bg-destructive/10 rounded-lg p-1.5 transition-colors">
+                  <button onClick={() => void handleDelete(l)} className="text-destructive hover:bg-destructive/10 rounded-lg p-1.5 transition-colors">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
@@ -149,6 +182,8 @@ export default function PlatformSettings() {
   const navigate = useNavigate();
   const [maintenance, setMaintenance] = useState(false);
   const [registrations, setRegistrations] = useState(true);
+  const [savingMaintenance, setSavingMaintenance] = useState(false);
+  const [savingRegistrations, setSavingRegistrations] = useState(false);
 
   const [wallets, setWallets] = useState(getWalletAddresses);
   const [walletsEditing, setWalletsEditing] = useState(false);
@@ -164,23 +199,75 @@ export default function PlatformSettings() {
   const [trialAmountInput, setTrialAmountInput] = useState<string>(() => String(getTrialBonusAmount()));
   const [trialAmountEditing, setTrialAmountEditing] = useState(false);
 
-  // Load from DB on mount
   useEffect(() => {
-    loadWhatsAppNumber().then(v => { if (v) setWhatsapp(v); });
-    loadTelegramUsername().then(v => { if (v) setTelegram(v); });
-    loadTrialBonusEnabled().then(setTrialBonus).catch(() => {});
-    loadTrialBonusAmount().then(v => { setTrialAmount(v); setTrialAmountInput(String(v)); }).catch(() => {});
+    let active = true;
+    Promise.all([
+      loadPlatformSetting('maintenance_mode', false),
+      loadPlatformSetting('allow_registrations', true),
+      loadWalletAddresses(),
+      loadWhatsAppNumber(),
+      loadTelegramUsername(),
+      loadTrialBonusEnabled(),
+      loadTrialBonusAmount(),
+    ]).then(([maintenanceEnabled, registrationsEnabled, walletAddresses, whatsappNumber, telegramUsername, trialEnabled, bonusAmount]) => {
+      if (!active) return;
+      setMaintenance(maintenanceEnabled);
+      setRegistrations(registrationsEnabled);
+      setWallets(walletAddresses);
+      setWhatsapp(whatsappNumber);
+      setTelegram(telegramUsername);
+      setTrialBonus(trialEnabled);
+      setTrialAmount(bonusAmount);
+      setTrialAmountInput(String(bonusAmount));
+    }).catch((error) => {
+      console.error('Failed to load platform settings:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to load platform settings');
+    });
+
+    const unsubscribe = [
+      subscribePlatformSetting<boolean>('maintenance_mode', value => {
+        if (typeof value === 'boolean') setMaintenance(value);
+      }),
+      subscribePlatformSetting<boolean>('allow_registrations', value => {
+        if (typeof value === 'boolean') setRegistrations(value);
+      }),
+      subscribePlatformSetting<DepositWalletAddresses>('wallet_addresses', value => {
+        if (value && typeof value === 'object') setWallets(value);
+      }),
+      subscribePlatformSetting<string>('whatsapp_number', value => {
+        if (typeof value === 'string') setWhatsapp(value.replace(/^"(.*)"$/, '$1'));
+      }),
+      subscribePlatformSetting<string>('telegram_username', value => {
+        if (typeof value === 'string') setTelegram(value.replace(/^"(.*)"$/, '$1'));
+      }),
+      subscribePlatformSetting<unknown>('trial_bonus_enabled', value => {
+        if (typeof value === 'boolean') setTrialBonus(value);
+        else if (typeof value === 'string') setTrialBonus(value.replace(/^"(.*)"$/, '$1').toLowerCase() === 'true');
+      }),
+      subscribePlatformSetting<unknown>('trial_bonus_amount', value => {
+        const amount = typeof value === 'number' ? value : Number(value);
+        if (Number.isFinite(amount) && amount > 0) {
+          setTrialAmount(amount);
+          setTrialAmountInput(String(amount));
+        }
+      }),
+    ];
+
+    return () => {
+      active = false;
+      unsubscribe.forEach(unsubscribeSetting => unsubscribeSetting());
+    };
   }, []);
 
   const handleTrialBonusToggle = async (enabled: boolean) => {
-    setTrialBonus(enabled);
     try {
       await saveTrialBonusEnabled(enabled);
+      setTrialBonus(enabled);
       toast.success(enabled
         ? `Trial bonus enabled — new users get $${trialAmount}`
         : 'Trial bonus disabled — new users get no welcome bonus');
-    } catch {
-      toast.error('Failed to update trial bonus');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update trial bonus');
     }
   };
 
@@ -192,27 +279,65 @@ export default function PlatformSettings() {
       setTrialAmount(amt);
       setTrialAmountEditing(false);
       toast.success(`Trial bonus amount updated to $${amt}`);
-    } catch {
-      toast.error('Failed to update trial bonus amount');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update trial bonus amount');
     }
   };
 
-  const handleWalletSave = () => {
-    saveWalletAddresses(wallets);
-    setWalletsEditing(false);
-    toast.success('Deposit wallet addresses updated');
+  const handleMaintenanceToggle = async (enabled: boolean) => {
+    setSavingMaintenance(true);
+    try {
+      await savePlatformSetting('maintenance_mode', enabled);
+      setMaintenance(enabled);
+      toast.success(enabled ? 'Maintenance mode enabled' : 'Maintenance mode disabled');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update maintenance mode');
+    } finally {
+      setSavingMaintenance(false);
+    }
   };
 
-  const handleWhatsAppSave = () => {
-    saveWhatsAppNumber(whatsapp);
-    setWhatsappEditing(false);
-    toast.success('WhatsApp number updated');
+  const handleRegistrationsToggle = async (enabled: boolean) => {
+    setSavingRegistrations(true);
+    try {
+      await savePlatformSetting('allow_registrations', enabled);
+      setRegistrations(enabled);
+      toast.success(enabled ? 'Registrations enabled' : 'Registrations disabled');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update registrations');
+    } finally {
+      setSavingRegistrations(false);
+    }
   };
 
-  const handleTelegramSave = () => {
-    saveTelegramUsername(telegram);
-    setTelegramEditing(false);
-    toast.success('Telegram username updated');
+  const handleWalletSave = async () => {
+    try {
+      await saveWalletAddresses(wallets);
+      setWalletsEditing(false);
+      toast.success('Deposit wallet addresses updated');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update wallet addresses');
+    }
+  };
+
+  const handleWhatsAppSave = async () => {
+    try {
+      await saveWhatsAppNumber(whatsapp);
+      setWhatsappEditing(false);
+      toast.success('WhatsApp number updated');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update WhatsApp number');
+    }
+  };
+
+  const handleTelegramSave = async () => {
+    try {
+      await saveTelegramUsername(telegram);
+      setTelegramEditing(false);
+      toast.success('Telegram username updated');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update Telegram username');
+    }
   };
 
   const walletFields: { key: keyof typeof wallets; label: string; icon: string }[] = [
@@ -241,7 +366,7 @@ export default function PlatformSettings() {
         >
           <div className="flex items-center justify-between">
             <p className="text-sm">Enable maintenance mode</p>
-            <Switch checked={maintenance} onCheckedChange={(v) => { setMaintenance(v); toast.success(v ? 'Maintenance mode enabled' : 'Maintenance mode disabled'); }} />
+            <Switch checked={maintenance} disabled={savingMaintenance} onCheckedChange={handleMaintenanceToggle} />
           </div>
         </CollapsibleSection>
 
@@ -254,7 +379,7 @@ export default function PlatformSettings() {
         >
           <div className="flex items-center justify-between">
             <p className="text-sm">Allow registrations</p>
-            <Switch checked={registrations} onCheckedChange={(v) => { setRegistrations(v); toast.success(v ? 'Registrations enabled' : 'Registrations disabled'); }} />
+            <Switch checked={registrations} disabled={savingRegistrations} onCheckedChange={handleRegistrationsToggle} />
           </div>
         </CollapsibleSection>
 

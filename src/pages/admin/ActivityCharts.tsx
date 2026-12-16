@@ -40,12 +40,19 @@ export default function ActivityCharts() {
 
   const cancelEdit = () => setEditSection(null);
 
-  const saveEdit = (section: string) => {
-    if (section === 'checkin') updateData({ ...data, checkInProgram: checkInDraft, checkInTerms: checkInTermsDraft });
-    if (section === 'membership') updateData({ ...data, membershipData: membershipDraft });
-    if (section === 'employee') updateData({ ...data, employeeLevels: employeeDraft });
-    setEditSection(null);
-    toast.success('Activity data updated successfully! Changes are live for all users.');
+  const saveEdit = async (section: string) => {
+    let updated = data;
+    if (section === 'checkin') updated = { ...data, checkInProgram: checkInDraft, checkInTerms: checkInTermsDraft };
+    if (section === 'membership') updated = { ...data, membershipData: membershipDraft };
+    if (section === 'employee') updated = { ...data, employeeLevels: employeeDraft };
+    try {
+      await updateData(updated);
+      setEditSection(null);
+      toast.success('Activity data updated successfully! Changes are live for all users.');
+    } catch (error) {
+      console.error('Failed to save activity settings:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to save activity settings');
+    }
   };
 
   const updateCheckInField = (idx: number, field: keyof CheckInMilestone, value: string | number) => {

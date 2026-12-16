@@ -7,7 +7,8 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const BUCKET = 'platform-assets';
+const BUCKET = 'platform-media';
+const LEGACY_BUCKET = 'platform-assets';
 const FOLDER = 'testimonials';
 
 const json = (body: unknown, status = 200) =>
@@ -32,12 +33,6 @@ Deno.serve(async (req) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ success: false, error: 'Missing server configuration' }, 500);
   }
-
-  const restHeaders = {
-    apikey: serviceRoleKey,
-    Authorization: `Bearer ${serviceRoleKey}`,
-    'Content-Type': 'application/json',
-  };
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -64,67 +59,49 @@ Deno.serve(async (req) => {
       }
 
       const path = buildPath(slotKey, kind, file.name);
+      const { data: existing, error: existingError } = await adminClient
+        .from('testimonial_media')
+        .select('storage_path, url')
+        .eq('slot_key', slotKey)
+        .eq('kind', kind)
+        .maybeSingle();
+      if (existingError) return json({ success: false, error: `Could not read existing media: ${existingError.message}` }, 500);
 
-      // Upload to storage
-      const uploadRes = await fetch(
-        `${supabaseUrl}/storage/v1/object/${BUCKET}/${path}`,
-        {
-          method: 'POST',
-          headers: {
-            apikey: serviceRoleKey,
-            Authorization: `Bearer ${serviceRoleKey}`,
-            'Content-Type': file.type || 'image/png',
-            'x-upsert': 'true',
-          },
-          body: await file.arrayBuffer(),
-        },
-      );
-      if (!uploadRes.ok) {
-        const err = await uploadRes.text();
-        return json({ success: false, error: `Upload failed: ${err}` }, 500);
+      const { error: uploadError } = await adminClient.storage.from(BUCKET).upload(path, file, {
+        contentType: file.type || 'image/png',
+        upsert: true,
+      });
+      if (uploadError) return json({ success: false, error: `Upload failed: ${uploadError.message}` }, 500);
+
+      const publicUrl = adminClient.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+
+      const { data: row, error: upsertError } = await adminClient
+        .from('testimonial_media')
+        .upsert({ slot_key: slotKey, kind, url: publicUrl, storage_path: path }, { onConflict: 'slot_key,kind' })
+        .select('id, slot_key, kind, url, storage_path, updated_at')
+        .single();
+      if (upsertError) {
+        const { error: cleanupError } = await adminClient.storage.from(BUCKET).remove([path]);
+        if (cleanupError) console.error('Failed to clean up unreferenced testimonial upload:', cleanupError);
+        return json({ success: false, error: `DB upsert failed: ${upsertError.message}` }, 500);
       }
 
-      const publicUrl = `${supabaseUrl}/storage/v1/object/public/${BUCKET}/${path}`;
-
-      // Find existing row to clean up old file later
-      const existingRes = await fetch(
-        `${supabaseUrl}/rest/v1/testimonial_media?slot_key=eq.${encodeURIComponent(slotKey)}&kind=eq.${kind}&select=id,storage_path`,
-        { headers: restHeaders },
-      );
-      const existing = existingRes.ok ? await existingRes.json() : [];
-      const oldPath = existing[0]?.storage_path as string | undefined;
-
-      // Upsert DB row
-      const upsertRes = await fetch(
-        `${supabaseUrl}/rest/v1/testimonial_media?on_conflict=slot_key,kind`,
-        {
-          method: 'POST',
-          headers: {
-            ...restHeaders,
-            Prefer: 'resolution=merge-duplicates,return=representation',
-          },
-          body: JSON.stringify({ slot_key: slotKey, kind, url: publicUrl, storage_path: path }),
-        },
-      );
-      if (!upsertRes.ok) {
-        const err = await upsertRes.text();
-        return json({ success: false, error: `DB upsert failed: ${err}` }, 500);
-      }
-      const upserted = await upsertRes.json();
-
-      // Best-effort cleanup of replaced file
-      if (oldPath && oldPath !== path) {
-        await fetch(`${supabaseUrl}/storage/v1/object/${BUCKET}/${oldPath}`, {
-          method: 'DELETE',
-          headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
-        }).catch(() => undefined);
+      if (existing?.storage_path && existing.storage_path !== path) {
+        const oldBucket = existing.url?.includes(`/object/public/${LEGACY_BUCKET}/`) ? LEGACY_BUCKET : BUCKET;
+        const { error: cleanupError } = await adminClient.storage.from(oldBucket).remove([existing.storage_path]);
+        if (cleanupError) console.error('Failed to remove replaced testimonial media:', cleanupError);
       }
 
-      return json({ success: true, row: Array.isArray(upserted) ? upserted[0] : upserted });
+      return json({ success: true, row });
     }
 
     // JSON delete action
-    const body = await req.json().catch(() => ({}));
+    let body;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ success: false, error: 'Invalid JSON body' }, 400);
+    }
     const { action, slotKey, kind } = body ?? {};
 
     if (!(await isAdminRequest(req, adminClient))) {
@@ -136,27 +113,25 @@ Deno.serve(async (req) => {
         return json({ success: false, error: 'Invalid slot or kind' }, 400);
       }
 
-      const existingRes = await fetch(
-        `${supabaseUrl}/rest/v1/testimonial_media?slot_key=eq.${encodeURIComponent(slotKey)}&kind=eq.${kind}&select=id,storage_path`,
-        { headers: restHeaders },
-      );
-      const existing = existingRes.ok ? await existingRes.json() : [];
-      const oldPath = existing[0]?.storage_path as string | undefined;
+      const { data: existing, error: existingError } = await adminClient
+        .from('testimonial_media')
+        .select('storage_path, url')
+        .eq('slot_key', slotKey)
+        .eq('kind', kind)
+        .maybeSingle();
+      if (existingError) return json({ success: false, error: `Could not read existing media: ${existingError.message}` }, 500);
 
-      const delRes = await fetch(
-        `${supabaseUrl}/rest/v1/testimonial_media?slot_key=eq.${encodeURIComponent(slotKey)}&kind=eq.${kind}`,
-        { method: 'DELETE', headers: restHeaders },
-      );
-      if (!delRes.ok) {
-        const err = await delRes.text();
-        return json({ success: false, error: `DB delete failed: ${err}` }, 500);
-      }
+      const { error: deleteError } = await adminClient
+        .from('testimonial_media')
+        .delete()
+        .eq('slot_key', slotKey)
+        .eq('kind', kind);
+      if (deleteError) return json({ success: false, error: `DB delete failed: ${deleteError.message}` }, 500);
 
-      if (oldPath) {
-        await fetch(`${supabaseUrl}/storage/v1/object/${BUCKET}/${oldPath}`, {
-          method: 'DELETE',
-          headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
-        }).catch(() => undefined);
+      if (existing?.storage_path) {
+        const oldBucket = existing.url?.includes(`/object/public/${LEGACY_BUCKET}/`) ? LEGACY_BUCKET : BUCKET;
+        const { error: storageError } = await adminClient.storage.from(oldBucket).remove([existing.storage_path]);
+        if (storageError) console.error('Failed to remove deleted testimonial media:', storageError);
       }
 
       return json({ success: true });
