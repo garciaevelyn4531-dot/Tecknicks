@@ -98,6 +98,7 @@ const buildDisplayRows = (profiles: ProfileData[]): UserDisplayRow[] => {
 export default function AdminUsers() {
   const { user: authUser, startImpersonation } = useAuth();
   const navigate = useNavigate();
+  const isSuperAdmin = authUser?.email?.toLowerCase() === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase();
   const [users, setUsers] = useState<ProfileData[]>(() => {
     // Initialize from localStorage cache so users are visible immediately
     try {
@@ -225,12 +226,11 @@ export default function AdminUsers() {
   }, [users]);
 
   const eligibleUsers = useMemo(
-    () => users.filter(u =>
-      u.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()
-      && u.role !== 'admin'
-      && u.role !== 'super_admin'
-    ),
-    [users]
+    () => users.filter((u) => {
+      if (u.email.toLowerCase() === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()) return false;
+      return isSuperAdmin || (u.role !== 'admin' && u.role !== 'super_admin');
+    }),
+    [isSuperAdmin, users]
   );
 
   const filteredRows = useMemo(() => {

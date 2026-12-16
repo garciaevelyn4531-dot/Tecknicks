@@ -7,15 +7,33 @@ const corsHeaders = {
 };
 
 const TRANSACTION_PAGE_SIZE = 1000;
-const FUNDS_ADJUSTMENT_MODES = [
-  'add',
-  'deduct',
-  'add_onhold',
-  'deduct_onhold',
-  'add_today',
-  'deduct_today',
-  'clear_onhold',
-];
+type TodayEarningsResult =
+  | { ok: true; total: number }
+  | { ok: false; error: { message: string } };
+type FundsAdjustmentOutcome =
+  | {
+    result: {
+      balance: number;
+      onHoldBalance: number;
+      todayEarnings: number;
+      negativeCleared: boolean;
+    };
+  }
+  | { error: string; status: number };
+const FUNDS_ADJUSTMENT_MODE: Record<string, string> = {
+  add_funds: 'add',
+  add: 'add',
+  deduct_funds: 'deduct',
+  deduct: 'deduct',
+  return_balance: 'clear_onhold',
+  clear_onhold: 'clear_onhold',
+  add_today: 'add_today',
+  deduct_today: 'deduct_today',
+  add_on_hold: 'add_onhold',
+  add_onhold: 'add_onhold',
+  deduct_on_hold: 'deduct_onhold',
+  deduct_onhold: 'deduct_onhold',
+};
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -81,6 +99,131 @@ async function fetchAllTransactions(adminClient: any) {
   return { data: rows };
 }
 
+async function getTodayEarnings(adminClient: any, userId: string): Promise<TodayEarningsResult> {
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  let total = 0;
+
+  for (let offset = 0; ; offset += TRANSACTION_PAGE_SIZE) {
+    const { data, error } = await adminClient
+      .from('submissions')
+      .select('profit')
+      .eq('user_id', userId)
+      .gte('submitted_at', start.toISOString())
+      .range(offset, offset + TRANSACTION_PAGE_SIZE - 1);
+
+    if (error) return { ok: false, error };
+    const batch = data ?? [];
+    total += batch.reduce((sum: number, row: any) => sum + Number(row.profit ?? 0), 0);
+    if (batch.length < TRANSACTION_PAGE_SIZE) break;
+  }
+
+  return { ok: true, total };
+}
+
+async function adjustFundsDirectly(
+  adminClient: any,
+  userId: string,
+  amount: number,
+  mode: string,
+): Promise<FundsAdjustmentOutcome> {
+  if (mode === 'add_today' || mode === 'deduct_today') {
+    const { data: profile, error: profileError } = await adminClient
+      .from('profiles')
+      .select('balance,on_hold_balance,negative_cleared')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (profileError) return { error: profileError.message, status: 500 };
+    if (!profile) return { error: 'Profile not found', status: 404 };
+
+    const today = await getTodayEarnings(adminClient, userId);
+    if (!today.ok) return { error: today.error.message, status: 500 };
+    if (mode === 'deduct_today' && amount > today.total) {
+      return { error: 'Insufficient today earnings', status: 400 };
+    }
+
+    const signedAmount = mode === 'add_today' ? amount : -amount;
+    const { error } = await adminClient.from('submissions').insert({
+      user_id: userId,
+      product_name: signedAmount > 0 ? 'Admin Earnings Adjustment' : 'Admin Earnings Deduction',
+      product_image: '',
+      cost: 0,
+      commission: 0,
+      profit: signedAmount,
+      group: 'admin_adjustment',
+      is_premium: false,
+    });
+    if (error) return { error: error.message, status: 500 };
+
+    const updatedToday = await getTodayEarnings(adminClient, userId);
+    if (!updatedToday.ok) return { error: updatedToday.error.message, status: 500 };
+    return {
+      result: {
+        balance: Number(profile.balance ?? 0),
+        onHoldBalance: Number(profile.on_hold_balance ?? 0),
+        todayEarnings: updatedToday.total,
+        negativeCleared: Boolean(profile.negative_cleared),
+      },
+    };
+  }
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { data: profile, error: profileError } = await adminClient
+      .from('profiles')
+      .select('balance,on_hold_balance,negative_cleared')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (profileError) return { error: profileError.message, status: 500 };
+    if (!profile) return { error: 'Profile not found', status: 404 };
+
+    const balance = Number(profile.balance ?? 0);
+    const onHoldBalance = Number(profile.on_hold_balance ?? 0);
+    const updates: Record<string, number | boolean> = {};
+
+    if (mode === 'add') {
+      updates.balance = balance + amount;
+    } else if (mode === 'deduct') {
+      const nextBalance = balance - amount;
+      updates.balance = nextBalance;
+      if (nextBalance < 0) updates.negative_cleared = false;
+    } else if (mode === 'add_onhold') {
+      updates.on_hold_balance = onHoldBalance + amount;
+    } else if (mode === 'deduct_onhold') {
+      if (amount > onHoldBalance) return { error: 'Insufficient on-hold balance', status: 400 };
+      updates.on_hold_balance = onHoldBalance - amount;
+    } else if (mode === 'clear_onhold') {
+      updates.balance = balance + onHoldBalance;
+      updates.on_hold_balance = 0;
+    } else {
+      return { error: 'Invalid funds adjustment', status: 400 };
+    }
+
+    const { data, error } = await adminClient
+      .from('profiles')
+      .update(updates)
+      .eq('user_id', userId)
+      .eq('balance', profile.balance)
+      .eq('on_hold_balance', profile.on_hold_balance)
+      .select('balance,on_hold_balance,negative_cleared')
+      .maybeSingle();
+    if (error) return { error: error.message, status: 500 };
+    if (!data) continue;
+
+    const today = await getTodayEarnings(adminClient, userId);
+    if (!today.ok) return { error: today.error.message, status: 500 };
+    return {
+      result: {
+        balance: Number(data.balance ?? 0),
+        onHoldBalance: Number(data.on_hold_balance ?? 0),
+        todayEarnings: today.total,
+        negativeCleared: Boolean(data.negative_cleared),
+      },
+    };
+  }
+
+  return { error: 'Profile changed during adjustment; please retry', status: 409 };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -105,36 +248,25 @@ Deno.serve(async (req) => {
       return json({ success: false, error: 'Unauthorized' }, 403);
     }
 
-    if (action === 'adjust_funds') {
+    const isFundsAdjustment = action === 'adjust_funds'
+      || (typeof action === 'string' && Object.prototype.hasOwnProperty.call(FUNDS_ADJUSTMENT_MODE, action));
+    if (isFundsAdjustment) {
       if (typeof userId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
         return json({ success: false, error: 'Invalid userId' }, 400);
       }
 
+      const requestedMode = action === 'adjust_funds' ? mode : action;
+      const adjustmentMode = typeof requestedMode === 'string' ? FUNDS_ADJUSTMENT_MODE[requestedMode] : undefined;
       const adjustmentAmount = Number(amount);
-      if (!Number.isFinite(adjustmentAmount) || adjustmentAmount <= 0 || !FUNDS_ADJUSTMENT_MODES.includes(mode)) {
+      if (!Number.isFinite(adjustmentAmount) || adjustmentAmount <= 0 || !adjustmentMode) {
         return json({ success: false, error: 'Invalid funds adjustment' }, 400);
       }
 
-      const { data, error } = await adminClient.rpc('admin_adjust_funds_as', {
-        _caller_user_id: adminUserId,
-        _target_user_id: userId,
-        _amount: adjustmentAmount,
-        _mode: mode,
-      });
-
-      if (error) return json({ success: false, error: error.message }, 400);
-      const row = data?.[0];
-      if (!row) return json({ success: false, error: 'Funds adjustment failed' }, 400);
-
-      return json({
-        success: true,
-        result: {
-          balance: Number(row.balance),
-          onHoldBalance: Number(row.on_hold_balance),
-          todayEarnings: Number(row.today_earnings),
-          negativeCleared: Boolean(row.negative_cleared),
-        },
-      });
+      const adjustment = await adjustFundsDirectly(adminClient, userId, adjustmentAmount, adjustmentMode);
+      if ('error' in adjustment) {
+        return json({ success: false, error: adjustment.error }, adjustment.status);
+      }
+      return json({ success: true, result: adjustment.result });
     }
 
     if (action === 'list') {
