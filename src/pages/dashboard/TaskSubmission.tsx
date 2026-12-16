@@ -1145,7 +1145,9 @@ export default function TaskSubmission() {
           </div>
           <p className="relative mt-3 font-display font-black tracking-tight leading-none text-foreground">
             <span className="text-[10px] align-top text-muted-foreground mr-0.5">USD</span>
-            <span className="text-[26px]">${balance.toFixed(2)}</span>
+            <span className={`text-[26px] ${balance < 0 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+              ${balance.toFixed(2)}
+            </span>
           </p>
         </div>
         <div className="relative overflow-hidden rounded-2xl border-[2.5px] p-5 min-h-[120px] flex flex-col justify-between"

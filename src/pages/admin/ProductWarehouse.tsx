@@ -851,22 +851,6 @@ export function generateWarehouseForLevel(level: MembershipLevel): Record<number
 }
 
 // --- Central warehouse persistence ---
-// The database is authoritative when available. In the no-integration preview,
-// this shared cache keeps every page in the same browser synchronized.
-const WAREHOUSE_EDITS_CACHE_KEY = 'dm_warehouse_edits';
-
-function readLocalWarehouseEdits(): WarehouseEdit[] {
-  try {
-    return JSON.parse(localStorage.getItem(WAREHOUSE_EDITS_CACHE_KEY) || '[]') as WarehouseEdit[];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalWarehouseEdits(edits: WarehouseEdit[]) {
-  try { localStorage.setItem(WAREHOUSE_EDITS_CACHE_KEY, JSON.stringify(edits)); } catch {}
-}
-
 function publishWarehouseChange() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('warehouse:updated'));
@@ -903,8 +887,7 @@ async function loadWarehouseEdits(level?: MembershipLevel): Promise<WarehouseEdi
 
     const { data, error } = await query;
     if (error) {
-      const localEdits = readLocalWarehouseEdits();
-      return level ? localEdits.filter((edit) => edit.level === level) : localEdits;
+      throw new Error(`Failed to load warehouse edits: ${error.message}`);
     }
     const page = (data || []) as WarehouseEdit[];
     allEdits.push(...page);
@@ -920,26 +903,8 @@ async function saveWarehouseEdit(edit: WarehouseEdit) {
     },
   });
 
-  if (error || data?.success === false) {
-    const edits = readLocalWarehouseEdits().filter((item) => item.id !== edit.id || item.level !== edit.level || item.day !== edit.day || item.grp !== edit.grp);
-    writeLocalWarehouseEdits([...edits, edit]);
-  }
-
-  invalidateWarehouseLevelCache();
-  publishWarehouseChange();
-}
-
-async function deleteWarehouseEdit(id: string) {
-  const { data, error } = await supabase.functions.invoke('admin-warehouse-photos', {
-    body: {
-      action: 'delete',
-      id,
-    },
-  });
-
-  if (error || data?.success === false) {
-    writeLocalWarehouseEdits(readLocalWarehouseEdits().filter((item) => item.id !== id));
-  }
+  if (error) throw error;
+  if (data?.success !== true) throw new Error(data?.error ?? 'Warehouse update failed');
 
   invalidateWarehouseLevelCache();
   publishWarehouseChange();
@@ -1062,9 +1027,10 @@ export function invalidateWarehouseLevelCache() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('warehouse:updated', invalidateWarehouseLevelCache);
-  window.addEventListener('storage', (event) => {
-    if (event.key === WAREHOUSE_EDITS_CACHE_KEY) invalidateWarehouseLevelCache();
-  });
+  supabase
+    .channel('warehouse-edits-cache-invalidation')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouse_edits' }, invalidateWarehouseLevelCache)
+    .subscribe();
 }
 
 const WAREHOUSE_VERSION_ISOLATED = 'v21-percent-commission';

@@ -30,10 +30,17 @@ export default function ManageAdmins() {
     const saProfile = profiles.find(p => p.email.toLowerCase() === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
     if (saProfile) setCloudProfile(saProfile);
     // Find all admin profiles (excluding super admin email)
-    const admins = profiles.filter(p => p.role === 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
+    const admins = profiles.filter(p =>
+      (p.role === 'admin' || p.role === 'super_admin')
+      && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()
+    );
     setAdminProfiles(admins);
     // All regular users (not admin, not super admin)
-    const regularUsers = profiles.filter(p => p.role !== 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
+    const regularUsers = profiles.filter(p =>
+      p.role !== 'admin'
+      && p.role !== 'super_admin'
+      && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()
+    );
     setAllUsers(regularUsers);
   };
 

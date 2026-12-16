@@ -1,11 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { isAdminRequest } from '../_shared/adminAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
-
-const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -61,30 +60,6 @@ const normalizeSubmissionCounts = (rows: any[]) => {
   }));
 };
 
-async function isAuthorized(req: Request, adminClient: any) {
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token) return false;
-
-  try {
-    const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data.user) return false;
-
-    const { data: profile, error: profileError } = await adminClient
-      .from('profiles')
-      .select('role, email')
-      .eq('user_id', data.user.id)
-      .maybeSingle();
-
-    if (profileError || !profile) return false;
-
-    const adminProfile = profile as { role?: string; email?: string };
-    return adminProfile.role === 'admin' || String(adminProfile.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -95,7 +70,7 @@ Deno.serve(async (req) => {
     const { action, userId, userIds, assignment, assignments, updates } = body;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
       return json({ success: false, error: 'Missing server configuration' }, 500);
     }
@@ -104,7 +79,7 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    if (!(await isAuthorized(req, adminClient))) {
+    if (!(await isAdminRequest(req, adminClient))) {
       return json({ success: false, error: 'Unauthorized' }, 403);
     }
 

@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useServerFn } from '@tanstack/react-start';
 import { useAuth } from '@/context/AuthContext';
 import { MEMBERSHIP_LABELS, type MembershipLevel } from '@/types/membership';
 import { Input } from '@/components/ui/input';
@@ -97,7 +96,6 @@ const buildDisplayRows = (profiles: ProfileData[]): UserDisplayRow[] => {
 };
 
 export default function AdminUsers() {
-  const adjustFunds = useServerFn(adjustAdminFunds);
   const { user: authUser, startImpersonation } = useAuth();
   const navigate = useNavigate();
   const [users, setUsers] = useState<ProfileData[]>(() => {
@@ -227,7 +225,11 @@ export default function AdminUsers() {
   }, [users]);
 
   const eligibleUsers = useMemo(
-    () => users.filter(u => u.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase() && u.role !== 'admin'),
+    () => users.filter(u =>
+      u.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()
+      && u.role !== 'admin'
+      && u.role !== 'super_admin'
+    ),
     [users]
   );
 
@@ -302,7 +304,7 @@ export default function AdminUsers() {
 
     let result;
     try {
-      result = await adjustFunds({ data: { userId: fundsUser.user_id, amount, mode: fundsMode } });
+      result = await adjustAdminFunds({ userId: fundsUser.user_id, amount, mode: fundsMode });
     } catch (error) {
       console.error('Funds adjustment failed:', error);
       toast.error(error instanceof Error ? error.message : 'Failed to update funds');
@@ -337,16 +339,16 @@ export default function AdminUsers() {
       username: u.username,
       email: u.email,
       phone: u.phone || '',
-      password: getDemoCredentials(u.user_id).password,
-      transactionPassword: getDemoCredentials(u.user_id).transactionPassword,
+      password: '',
+      transactionPassword: u.transaction_password || getDemoCredentials(u.user_id).transactionPassword,
       creditScore: String(u.credit_score),
     });
   };
 
   const handleEditSubmit = async () => {
     if (!editUser) return;
-    if (!editForm.name.trim() || !editForm.username.trim()) {
-      toast.error('Name and username are required');
+    if (!editForm.name.trim() || !editForm.username.trim() || !editForm.email.trim()) {
+      toast.error('Name, username and email are required');
       return;
     }
 
@@ -355,7 +357,7 @@ export default function AdminUsers() {
     if (editForm.username !== editUser.username) changes.push('Username');
     if (editForm.email !== editUser.email) changes.push('Email');
     if (editForm.phone !== (editUser.phone || '')) changes.push('Phone');
-    if (editForm.transactionPassword !== getDemoCredentials(editUser.user_id).transactionPassword) changes.push('Transaction Password');
+    if (editForm.transactionPassword !== (editUser.transaction_password || getDemoCredentials(editUser.user_id).transactionPassword)) changes.push('Transaction Password');
     if (editForm.creditScore !== String(editUser.credit_score)) changes.push('Credit Score');
 
     if (changes.length === 0 && !editForm.password) {
@@ -364,25 +366,26 @@ export default function AdminUsers() {
       return;
     }
 
-    setDemoCredentials(editUser.user_id, {
-        password: editForm.password || '000000',
-        transactionPassword: editForm.transactionPassword || '000000',
-      });
-
     const updates: Record<string, unknown> = {
       name: editForm.name.trim(),
       username: editForm.username.trim(),
-      email: editForm.email.trim(),
       phone: editForm.phone.trim(),
       transaction_password: editForm.transactionPassword || '000000',
       credit_score: parseInt(editForm.creditScore) || 0,
     };
+    if (editForm.email.trim() !== editUser.email) {
+      updates.email = editForm.email.trim();
+    }
 
-    const updated = await adminUpdateProfile(editUser.user_id, updates);
+    const updated = await adminUpdateProfile(editUser.user_id, updates, editForm.password || undefined);
     if (!updated) {
       toast.error('Failed to update profile');
       return;
     }
+    setDemoCredentials(editUser.user_id, {
+      ...(editForm.password ? { password: editForm.password } : {}),
+      transactionPassword: editForm.transactionPassword || '000000',
+    });
     if (editForm.password) changes.push('Password');
 
     invalidateProfileCache(editUser.user_id);

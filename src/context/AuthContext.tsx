@@ -6,6 +6,7 @@ import { getSuperAdmin, loadTrialBonusEnabled, loadTrialBonusAmount, SUPER_ADMIN
 import { detectAndUpdateLocation } from '@/lib/geoLocation';
 import { resolveLoginTarget } from '@/lib/authLoginResolver';
 import { fetchProfile } from '@/lib/profileStore';
+import type { Database } from '@/integrations/supabase/types';
 
 interface AuthContextType {
   user: User | null;
@@ -24,6 +25,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_PROFILE_SELECT = 'user_id, name, username, email, role, membership, joined_at, avatar_url, status';
+type AuthProfile = Pick<
+  Database['public']['Tables']['profiles']['Row'],
+  'user_id' | 'name' | 'username' | 'email' | 'role' | 'membership' | 'joined_at' | 'avatar_url'
+>;
 
 function clearStoredAuthState() {
   if (typeof window === 'undefined') return;
@@ -76,13 +81,27 @@ function isCredentialFailureMessage(message: string | undefined): boolean {
     || normalized.includes('suspended');
 }
 
-function mapProfileToUser(profile: any): User {
+async function mapProfileToUser(profile: AuthProfile): Promise<User> {
+  let isAdmin = profile.role === 'admin' || profile.role === 'super_admin';
+  if (!isAdmin && profile.user_id) {
+    const { data: roles, error } = await supabase
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', profile.user_id)
+      .in('role', ['admin', 'super_admin']);
+    if (error) {
+      console.error('Unable to load user roles:', error);
+    } else {
+      isAdmin = (roles ?? []).some((role) => role.role === 'admin' || role.role === 'super_admin');
+    }
+  }
+
   return {
     id: profile.user_id,
     name: profile.name,
     username: profile.username,
     email: profile.email,
-    role: ((profile as any).role === 'admin') ? 'admin' : 'user',
+    role: isAdmin ? 'admin' : 'user',
     membership: profile.membership as User['membership'],
     joinedAt: profile.joined_at?.split('T')[0] || '',
     avatar: profile.avatar_url || undefined,
@@ -232,7 +251,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
 
     if (profile && applyToState) {
-      setUser(mapProfileToUser(profile));
+      setUser(await mapProfileToUser(profile));
     }
     return profile ?? null;
   }, [withTimeout]);
@@ -255,7 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           if (!mounted || syncVersion !== authSyncVersionRef.current) return;
           if (profile) {
-            const mapped = mapProfileToUser(profile);
+            const mapped = await mapProfileToUser(profile);
             if (mounted) setUser(mapped.role === 'admin' ? mapped : { ...mapped, role: 'admin' });
           } else {
             if (mounted) setUser(null);
@@ -368,15 +387,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { success: false, error: 'Your account has been suspended. Please contact support.' };
         }
 
-        if (profile) {
-          setUser(mapProfileToUser(profile));
-        } else {
+        if (!profile) {
           return { success: false, error: 'Unable to load account profile' };
         }
 
+        const mappedUser = await mapProfileToUser(profile);
+        setUser(mappedUser);
+
         void detectAndUpdateLocation(authUser.id);
 
-        const isAdmin = isSA || (profile && (profile as any).role === 'admin');
+        const isAdmin = isSA || mappedUser.role === 'admin';
         clearPopupSeenState(authUser.id);
         startAuthAutoRefresh();
         return { success: true, redirectTo: isAdmin ? '/admin' : '/dashboard' };
@@ -465,7 +485,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (createdProfile) {
-      setUser(mapProfileToUser(createdProfile));
+      setUser(await mapProfileToUser(createdProfile));
     } else {
       await loadProfile(authData.user.id);
     }

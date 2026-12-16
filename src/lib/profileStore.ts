@@ -269,10 +269,15 @@ export async function updateProfile(userId: string, updates: ProfileUpdate): Pro
 }
 
 // Admin-privileged profile update via backend function (bypasses RLS)
-export async function adminUpdateProfile(userId: string, updates: Record<string, unknown>): Promise<boolean> {
+export async function adminUpdateProfile(
+  userId: string,
+  updates: Record<string, unknown>,
+  password?: string,
+): Promise<boolean> {
+  const requiresAuthUpdate = Boolean(password) || typeof updates.email === 'string';
   try {
     const { data, error } = await supabase.functions.invoke('admin-update-profile', {
-      body: { userId, updates },
+      body: { userId, updates, password },
     });
 
     if (!error && data?.success) {
@@ -281,8 +286,18 @@ export async function adminUpdateProfile(userId: string, updates: Record<string,
       return true;
     }
 
+    if (requiresAuthUpdate) {
+      console.error('Admin credential update failed:', error || data?.error);
+      return false;
+    }
+
     console.warn('Admin profile function unavailable; using shared local profile state.', error || data?.error);
   } catch (error) {
+    if (requiresAuthUpdate) {
+      console.error('Admin credential update failed:', error);
+      return false;
+    }
+
     console.warn('Admin profile function unavailable; using shared local profile state.', error);
   }
 

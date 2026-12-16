@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { isAdminRequest } from '../_shared/adminAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -6,7 +7,6 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const ADMIN_EMAIL = 'admin@tecknick.org';
 const BUCKET = 'platform-assets';
 const FOLDER = 'testimonials';
 
@@ -15,30 +15,6 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-
-async function isAuthorized(req: Request, adminClient: any) {
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token) return false;
-
-  try {
-    const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data.user) return false;
-
-    const { data: profile, error: profileError } = await adminClient
-      .from('profiles')
-      .select('role, email')
-      .eq('user_id', data.user.id)
-      .maybeSingle();
-
-    if (profileError || !profile) return false;
-
-    const adminProfile = profile as { role?: string; email?: string };
-    return adminProfile.role === 'admin' || String(adminProfile.email ?? '').toLowerCase() === ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
-}
 
 function buildPath(slotKey: string, kind: string, fileName: string) {
   const ext = (fileName.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
@@ -52,7 +28,7 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ success: false, error: 'Missing server configuration' }, 500);
   }
@@ -77,7 +53,7 @@ Deno.serve(async (req) => {
       const kind = String(form.get('kind') ?? '');
       const file = form.get('file');
 
-      if (!(await isAuthorized(req, adminClient))) {
+      if (!(await isAdminRequest(req, adminClient))) {
         return json({ success: false, error: 'Unauthorized' }, 403);
       }
       if (!slotKey || (kind !== 'logo' && kind !== 'avatar')) {
@@ -151,7 +127,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const { action, slotKey, kind } = body ?? {};
 
-    if (!(await isAuthorized(req, adminClient))) {
+    if (!(await isAdminRequest(req, adminClient))) {
       return json({ success: false, error: 'Unauthorized' }, 403);
     }
 

@@ -1,30 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { isAdminRequest } from '../_shared/adminAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
-
-const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
-
-async function isAuthorized(req: Request, adminClient: any): Promise<boolean> {
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token) return false;
-  try {
-    const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data.user) return false;
-    const { data: profile } = await adminClient
-      .from('profiles')
-      .select('role, email')
-      .eq('user_id', data.user.id)
-      .maybeSingle();
-    if (!profile) return false;
-    return profile.role === 'admin' || String(profile.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
-}
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -39,24 +19,25 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json();
-    const { userId, updates, newPassword } = body;
+    const { userId: targetUserId, updates } = body;
+    const password = body.password ?? body.newPassword;
 
-    if (!userId) {
+    if (!targetUserId) {
       return json({ success: false, error: 'Missing required fields' }, 400);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceRoleKey = (Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))!;
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    if (!(await isAuthorized(req, adminClient))) {
+    if (!(await isAdminRequest(req, supabaseAdmin))) {
       return json({ success: false, error: 'Unauthorized' }, 403);
     }
 
-    if (updates?.role !== undefined && !['admin', 'user'].includes(updates.role)) {
+    if (updates?.role !== undefined && !['admin', 'super_admin', 'user'].includes(updates.role)) {
       return json({ success: false, error: 'Invalid role' }, 400);
     }
 
@@ -69,20 +50,21 @@ Deno.serve(async (req) => {
     }
 
     // Update auth password/email if provided
-    const authUpdates: Record<string, string> = {};
-    if (newPassword) authUpdates.password = newPassword;
+    const authUpdates: { password?: string; email?: string; email_confirm?: boolean } = {};
+    if (typeof password === 'string' && password.length > 0) authUpdates.password = password;
     if (typeof safeUpdates.email === 'string' && safeUpdates.email.trim()) {
       authUpdates.email = safeUpdates.email.trim();
+      authUpdates.email_confirm = true;
     }
 
     if (Object.keys(authUpdates).length > 0) {
-      const { error: authUpdateError } = await adminClient.auth.admin.updateUserById(userId, authUpdates);
+      const { error: authUpdateError } = await supabaseAdmin.auth.admin.updateUserById(targetUserId, authUpdates);
       if (authUpdateError) {
         return json({ success: false, error: 'Auth update failed: ' + authUpdateError.message }, 500);
       }
     }
 
-    if (Object.keys(safeUpdates).length === 0 && !newPassword) {
+    if (Object.keys(safeUpdates).length === 0 && !password) {
       return json({ success: false, error: 'No valid fields to update' }, 400);
     }
 
@@ -90,10 +72,10 @@ Deno.serve(async (req) => {
       return json({ success: true, password_updated: true });
     }
 
-    const { data, error: updateError } = await adminClient
+    const { data, error: updateError } = await supabaseAdmin
       .from('profiles')
       .update(safeUpdates)
-      .eq('user_id', userId)
+      .eq('user_id', targetUserId)
       .select('balance,on_hold_balance,negative_cleared')
       .maybeSingle();
 
@@ -105,19 +87,19 @@ Deno.serve(async (req) => {
       return json({ success: false, error: 'Profile not found' }, 404);
     }
 
-    if (safeUpdates.role === 'admin') {
-      const { error: roleError } = await adminClient
+    if (safeUpdates.role === 'admin' || safeUpdates.role === 'super_admin') {
+      const { error: roleError } = await supabaseAdmin
         .from('user_roles')
-        .upsert({ user_id: userId, role: 'admin' }, { onConflict: 'user_id,role' });
+        .upsert({ user_id: targetUserId, role: safeUpdates.role }, { onConflict: 'user_id,role' });
       if (roleError) {
         return json({ success: false, error: 'Role update failed: ' + roleError.message }, 500);
       }
     } else if (safeUpdates.role === 'user') {
-      const { error: roleError } = await adminClient
+      const { error: roleError } = await supabaseAdmin
         .from('user_roles')
         .delete()
-        .eq('user_id', userId)
-        .eq('role', 'admin');
+        .eq('user_id', targetUserId)
+        .in('role', ['admin', 'super_admin']);
       if (roleError) {
         return json({ success: false, error: 'Role update failed: ' + roleError.message }, 500);
       }

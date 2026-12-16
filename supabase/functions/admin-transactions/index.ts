@@ -1,12 +1,21 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { getAdminRequestUserId } from '../_shared/adminAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
-const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
 const TRANSACTION_PAGE_SIZE = 1000;
+const FUNDS_ADJUSTMENT_MODES = [
+  'add',
+  'deduct',
+  'add_onhold',
+  'deduct_onhold',
+  'add_today',
+  'deduct_today',
+  'clear_onhold',
+];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -44,30 +53,6 @@ const toDbUpdates = (updates: any) => {
   return dbUpdates;
 };
 
-async function isAuthorized(req: Request, adminClient: any) {
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token) return false;
-
-  try {
-    const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data.user) return false;
-
-    const { data: profile, error: profileError } = await adminClient
-      .from('profiles')
-      .select('role, email')
-      .eq('user_id', data.user.id)
-      .maybeSingle();
-
-    if (profileError || !profile) return false;
-
-    const adminProfile = profile as { role?: string; email?: string };
-    return adminProfile.role === 'admin' || String(adminProfile.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL;
-  } catch {
-    return false;
-  }
-}
-
 async function fetchAllTransactions(adminClient: any) {
   const rows: any[] = [];
   let offset = 0;
@@ -103,10 +88,10 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json();
-    const { action, transactionId, updates } = body;
+    const { action, transactionId, updates, userId, amount, mode } = body;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const serviceRoleKey = Deno.env.get('SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
       return json({ success: false, error: 'Missing server configuration' }, 500);
     }
@@ -115,8 +100,41 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    if (!(await isAuthorized(req, adminClient))) {
+    const adminUserId = await getAdminRequestUserId(req, adminClient);
+    if (!adminUserId) {
       return json({ success: false, error: 'Unauthorized' }, 403);
+    }
+
+    if (action === 'adjust_funds') {
+      if (typeof userId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+        return json({ success: false, error: 'Invalid userId' }, 400);
+      }
+
+      const adjustmentAmount = Number(amount);
+      if (!Number.isFinite(adjustmentAmount) || adjustmentAmount <= 0 || !FUNDS_ADJUSTMENT_MODES.includes(mode)) {
+        return json({ success: false, error: 'Invalid funds adjustment' }, 400);
+      }
+
+      const { data, error } = await adminClient.rpc('admin_adjust_funds_as', {
+        _caller_user_id: adminUserId,
+        _target_user_id: userId,
+        _amount: adjustmentAmount,
+        _mode: mode,
+      });
+
+      if (error) return json({ success: false, error: error.message }, 400);
+      const row = data?.[0];
+      if (!row) return json({ success: false, error: 'Funds adjustment failed' }, 400);
+
+      return json({
+        success: true,
+        result: {
+          balance: Number(row.balance),
+          onHoldBalance: Number(row.on_hold_balance),
+          todayEarnings: Number(row.today_earnings),
+          negativeCleared: Boolean(row.negative_cleared),
+        },
+      });
     }
 
     if (action === 'list') {
