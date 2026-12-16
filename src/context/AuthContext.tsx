@@ -17,7 +17,7 @@ interface AuthContextType {
   impersonatedUserId: string | null;
   startImpersonation: (userId: string) => Promise<void>;
   stopImpersonation: () => void;
-  login: (identifier: string, password: string) => Promise<{ success: boolean; error?: string; redirectTo?: string }>;
+  login: (identifier: string, password: string, portal?: 'user' | 'admin') => Promise<{ success: boolean; error?: string; redirectTo?: string }>;
   signup: (data: { name: string; username: string; email: string; password: string; transactionPassword: string; referralCode?: string; phone?: string }) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateUser: (updates: Partial<User>) => void;
@@ -160,6 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hydrationAttemptedRef = React.useRef(false);
   const authSyncVersionRef = React.useRef(0);
   const ignoreSignedOutUntilRef = React.useRef(0);
+  const loginInProgress = React.useRef(false);
 
   const finishLoading = useCallback(() => {
     setIsLoading(false);
@@ -318,6 +319,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION' || event === 'USER_UPDATED') {
+        if (loginInProgress.current) return;
         const syncVersion = authSyncVersionRef.current;
         void syncSession(session, syncVersion);
       }
@@ -355,9 +357,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [finishLoading, loadProfile, withTimeout]);
 
-  const loginInProgress = React.useRef(false);
-
-  const login = useCallback(async (identifier: string, password: string): Promise<{ success: boolean; error?: string; redirectTo?: string }> => {
+  const login = useCallback(async (identifier: string, password: string, portal: 'user' | 'admin' = 'user'): Promise<{ success: boolean; error?: string; redirectTo?: string }> => {
     if (loginInProgress.current) return { success: false, error: 'Login already in progress' };
     loginInProgress.current = true;
     try {
@@ -369,6 +369,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hydrationAttemptedRef.current = true;
       await resetLocalAuthState(true, true);
       finishLoading();
+      const rejectAuthenticatedLogin = async () => {
+        authSyncVersionRef.current += 1;
+        await resetLocalAuthState(true, true);
+        finishLoading();
+        return { success: false, error: 'Invalid login credentials' };
+      };
 
       // --- Helper: after successful signInWithPassword, load profile & navigate ---
       const finalizeLogin = async (
@@ -392,12 +398,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { success: false, error: 'Unable to load account profile' };
         }
 
+        let hasAdminRole = profile.role === 'admin' || profile.role === 'super_admin';
+        if (!hasAdminRole) {
+          const { data: roleRows, error: roleError } = await supabase
+            .from('user_roles')
+            .select('role')
+            .eq('user_id', authUser.id)
+            .in('role', ['admin', 'super_admin']);
+          if (roleError) {
+            console.error('Unable to verify login role:', roleError);
+            return rejectAuthenticatedLogin();
+          }
+          hasAdminRole = (roleRows ?? []).some(row => row.role === 'admin' || row.role === 'super_admin');
+        }
+
+        const isAdmin = isSA || hasAdminRole;
+        if ((portal === 'user' && isAdmin) || (portal === 'admin' && !isAdmin)) {
+          return rejectAuthenticatedLogin();
+        }
+
         const mappedUser = await mapProfileToUser(profile);
         setUser(mappedUser);
 
         void detectAndUpdateLocation(authUser.id);
 
-        const isAdmin = isSA || mappedUser.role === 'admin';
         clearPopupSeenState(authUser.id);
         startAuthAutoRefresh();
         return { success: true, redirectTo: isAdmin ? '/admin' : '/dashboard' };

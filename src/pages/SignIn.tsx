@@ -34,8 +34,13 @@ export default function SignIn({ adminMode = false }: { adminMode?: boolean }) {
     if (submitting) return;
     setSubmitting(true);
     try {
-      const result = await login(identifier, password);
+      const result = await login(identifier, password, adminMode ? 'admin' : 'user');
       if (result.success) {
+        if (!adminMode && result.redirectTo === '/admin') {
+          await logout();
+          toast.error('Please use the dedicated admin portal.');
+          return;
+        }
         if (adminMode && result.redirectTo !== '/admin') {
           await logout();
           toast.error('Admin or super admin access is required.');
