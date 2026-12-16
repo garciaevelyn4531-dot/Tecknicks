@@ -1,0 +1,1 @@
+DROP FUNCTION public.admin_adjust_funds(uuid, numeric, text);

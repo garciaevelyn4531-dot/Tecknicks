@@ -1,0 +1,2 @@
+UPDATE public.profiles SET balance = 300, on_hold_balance = 0 WHERE user_id = 'cf6c7265-cddd-4596-81a2-df718ed55d2a';
+DELETE FROM public.submissions WHERE user_id = 'cf6c7265-cddd-4596-81a2-df718ed55d2a' AND "group" = 'admin_adjustment';

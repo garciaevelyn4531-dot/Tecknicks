@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title>Teknicks</title>
+  <path fill="#149447" d="M64 14h92c15 0 28 7 36 20l47 79c8 13 8 29 0 42l-47 79c-8 13-21 20-36 20H64c-15 0-28-7-36-20L-19 155c-8-13-8-29 0-42L28 34C36 21 49 14 64 14Z" transform="translate(19 0)"/>
+  <path fill="#fff" d="M116 42h28v54h54v28h-54v90h-28v-90H62V96h54Z"/>
+</svg>

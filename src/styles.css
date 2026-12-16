@@ -1,0 +1,202 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@config "../tailwind.config.ts";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 145 30% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 145 30% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 145 30% 10%;
+
+    --primary: 145 67% 36%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 145 30% 95%;
+    --secondary-foreground: 145 40% 18%;
+
+    --muted: 145 15% 95%;
+    --muted-foreground: 145 10% 40%;
+
+    --accent: 145 67% 46%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 145 20% 88%;
+    --input: 145 20% 88%;
+    --ring: 145 67% 36%;
+
+    --radius: 0.75rem;
+
+    --sidebar-background: 145 50% 14%;
+    --sidebar-foreground: 145 15% 90%;
+    --sidebar-primary: 145 67% 46%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 145 45% 20%;
+    --sidebar-accent-foreground: 0 0% 98%;
+    --sidebar-border: 145 40% 22%;
+    --sidebar-ring: 145 67% 46%;
+
+    /* Custom tokens */
+    --hero-gradient: linear-gradient(135deg, hsl(145 60% 12%) 0%, hsl(145 55% 22%) 50%, hsl(145 67% 36%) 100%);
+    --card-shadow: 0 1px 3px 0 hsl(145 30% 15% / 0.06), 0 1px 2px -1px hsl(145 30% 15% / 0.06);
+    --card-shadow-hover: 0 10px 30px -5px hsl(145 40% 20% / 0.12), 0 4px 6px -4px hsl(145 40% 20% / 0.06);
+    --glow-primary: 0 0 30px hsl(145 67% 40% / 0.35);
+
+    /* Membership colors */
+    --membership-normal: 145 12% 55%;
+    --membership-silver: 145 8% 72%;
+    --membership-gold: 42 80% 55%;
+    --membership-platinum: 145 18% 78%;
+    --membership-diamond: 145 75% 45%;
+  }
+
+  .dark {
+    --background: 145 30% 7%;
+    --foreground: 145 10% 92%;
+    --card: 145 28% 10%;
+    --card-foreground: 145 10% 92%;
+    --popover: 145 28% 10%;
+    --popover-foreground: 145 10% 92%;
+    --primary: 145 67% 46%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 145 25% 16%;
+    --secondary-foreground: 145 10% 90%;
+    --muted: 145 25% 14%;
+    --muted-foreground: 145 8% 60%;
+    --accent: 145 67% 46%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 145 25% 18%;
+    --input: 145 25% 18%;
+    --ring: 145 67% 50%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html, html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  overflow-x: hidden;
+    @apply bg-background text-foreground;
+    font-family: 'DM Sans', sans-serif;
+    overflow-x: hidden;
+    max-width: 100vw;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Space Grotesk', sans-serif;
+  }
+}
+
+@layer components {
+  .hero-gradient {
+    background: var(--hero-gradient);
+  }
+  .card-elevated {
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.3s ease;
+  }
+  .card-elevated:hover {
+    box-shadow: var(--card-shadow-hover);
+  }
+  .glow-primary {
+    box-shadow: var(--glow-primary);
+  }
+  .membership-normal { background-color: hsl(var(--membership-normal)); }
+  .membership-silver { background-color: hsl(var(--membership-silver)); }
+  .membership-gold { background-color: hsl(var(--membership-gold)); }
+  .membership-platinum { background-color: hsl(var(--membership-platinum)); }
+  .membership-diamond { background-color: hsl(var(--membership-diamond)); }
+}
+
+.marquee-wrapper {
+  overflow: hidden;
+  width: 100%;
+}
+
+.marquee-content {
+  display: inline-flex;
+  animation: marquee 30s linear infinite;
+}
+
+.marquee-content:hover {
+  animation-play-state: paused;
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.product-carousel-track {
+  display: inline-flex;
+  animation: carousel-scroll 25s linear infinite;
+}
+
+.product-carousel-track:hover {
+  animation-play-state: paused;
+}
+
+@keyframes carousel-scroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.product-circle-item {
+  animation: circle-pop 0.6s ease-out both;
+}
+
+@keyframes circle-pop {
+  0% { opacity: 0; transform: scale(0.3); }
+  60% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes glitter {
+  0%, 100% { opacity: 0; transform: scale(0.5); }
+  50% { opacity: 0.9; transform: scale(1.2); }
+}
+
+@keyframes staff-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-12px) rotate(var(--float-rot, 0deg)); }
+}
+
+/* Landing page: keep exact desktop layout on smaller devices.
+   The inner wrapper is rendered at a fixed desktop width and then
+   scaled down via transform so all multi-column grids, hero sizing,
+   and element placement remain identical to desktop — just smaller.
+   The outer wrapper compensates for the scaled height via JS. */
+.landing-desktop-outer {
+  width: 100vw;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+.landing-desktop-inner {
+  transform-origin: top left;
+  width: 100%;
+}
+
+/* Only on desktop do we render at the fixed 1280px design width and let
+   JS scale it up to fill wider monitors. Mobile/tablet flows naturally. */
+@media (min-width: 1024px) {
+  .landing-desktop-inner {
+    width: 1280px;
+  }
+}
