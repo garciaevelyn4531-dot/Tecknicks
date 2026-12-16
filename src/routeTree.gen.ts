@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as AdminRouteRouteImport } from './routes/admin/route'
+import { Route as AdminDothtmlRouteImport } from './routes/admin[.]html'
 import { Route as CustomerServiceRouteImport } from './routes/customer-service'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
 import { Route as SigninRouteImport } from './routes/signin'
@@ -56,6 +57,11 @@ const AboutRoute = AboutRouteImport.update({
 const AdminRouteRoute = AdminRouteRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDothtmlRoute = AdminDothtmlRouteImport.update({
+  id: '/admin.html',
+  path: '/admin.html',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CustomerServiceRoute = CustomerServiceRouteImport.update({
@@ -214,6 +220,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteRouteWithChildren
   '/dashboard': typeof DashboardRouteRouteWithChildren
   '/about': typeof AboutRoute
+  '/admin.html': typeof AdminDothtmlRoute
   '/customer-service': typeof CustomerServiceRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
@@ -247,6 +254,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
+  '/admin.html': typeof AdminDothtmlRoute
   '/customer-service': typeof CustomerServiceRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
@@ -283,6 +291,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRouteRouteWithChildren
   '/dashboard': typeof DashboardRouteRouteWithChildren
   '/about': typeof AboutRoute
+  '/admin.html': typeof AdminDothtmlRoute
   '/customer-service': typeof CustomerServiceRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
@@ -320,6 +329,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/dashboard'
     | '/about'
+    | '/admin.html'
     | '/customer-service'
     | '/signin'
     | '/signup'
@@ -353,6 +363,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/about'
+    | '/admin.html'
     | '/customer-service'
     | '/signin'
     | '/signup'
@@ -388,6 +399,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/dashboard'
     | '/about'
+    | '/admin.html'
     | '/customer-service'
     | '/signin'
     | '/signup'
@@ -424,6 +436,7 @@ export interface RootRouteChildren {
   AdminRouteRoute: typeof AdminRouteRouteWithChildren
   DashboardRouteRoute: typeof DashboardRouteRouteWithChildren
   AboutRoute: typeof AboutRoute
+  AdminDothtmlRoute: typeof AdminDothtmlRoute
   CustomerServiceRoute: typeof CustomerServiceRoute
   SigninRoute: typeof SigninRoute
   SignupRoute: typeof SignupRoute
@@ -451,6 +464,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin.html': {
+      id: '/admin.html'
+      path: '/admin.html'
+      fullPath: '/admin.html'
+      preLoaderRoute: typeof AdminDothtmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/customer-service': {
@@ -741,6 +761,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRouteRoute: AdminRouteRouteWithChildren,
   DashboardRouteRoute: DashboardRouteRouteWithChildren,
   AboutRoute: AboutRoute,
+  AdminDothtmlRoute: AdminDothtmlRoute,
   CustomerServiceRoute: CustomerServiceRoute,
   SigninRoute: SigninRoute,
   SignupRoute: SignupRoute,

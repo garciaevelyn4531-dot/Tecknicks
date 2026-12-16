@@ -11,20 +11,23 @@ import { Eye, EyeOff, Mail, Lock, ArrowLeft } from 'lucide-react';
 import FloatingSupport from '@/components/FloatingSupport';
 import LanguageSelector from '@/components/LanguageSelector';
 
-export default function SignIn() {
+export default function SignIn({ adminMode = false }: { adminMode?: boolean }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const { login, isAuthenticated, user, isLoading } = useAuth();
+  const { login, logout, isAuthenticated, user, isLoading } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
 
   React.useEffect(() => {
     if (!isLoading && isAuthenticated) {
-      navigate(user?.role === 'admin' ? '/admin' : '/dashboard', { replace: true });
+      navigate(
+        adminMode ? (user?.role === 'admin' ? '/admin' : '/') : (user?.role === 'admin' ? '/admin' : '/dashboard'),
+        { replace: true },
+      );
     }
-  }, [isAuthenticated, user, navigate, isLoading]);
+  }, [adminMode, isAuthenticated, user, navigate, isLoading]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,8 +36,13 @@ export default function SignIn() {
     try {
       const result = await login(identifier, password);
       if (result.success) {
+        if (adminMode && result.redirectTo !== '/admin') {
+          await logout();
+          toast.error('Admin or super admin access is required.');
+          return;
+        }
         toast.success(t('auth.welcomeBack'));
-        navigate(result.redirectTo ?? '/dashboard', { replace: true });
+        navigate(adminMode ? '/admin' : result.redirectTo ?? '/dashboard', { replace: true });
       } else {
         toast.error(result.error || t('auth.invalidCredentials'));
       }
@@ -56,7 +64,9 @@ export default function SignIn() {
       <div className="w-full max-w-md rounded-2xl border-2 border-border bg-card shadow-xl p-8 space-y-6">
         <div className="text-center space-y-2">
           <img src={logoDark} alt="Teknicks" className="h-12 object-contain mx-auto" />
-          <p className="text-sm font-bold text-muted-foreground tracking-wide uppercase">{t('auth.signIn', 'Sign In')}</p>
+          <p className="text-sm font-bold text-muted-foreground tracking-wide uppercase">
+            {adminMode ? 'Admin Login' : t('auth.signIn', 'Sign In')}
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -80,14 +90,18 @@ export default function SignIn() {
           </div>
 
           <Button type="submit" disabled={submitting} className="w-full h-12 text-base font-black tracking-wide rounded-xl shadow-lg">
-            {submitting ? t('auth.signingIn') : t('auth.signIn', 'Sign In')}
+            {submitting ? t('auth.signingIn') : adminMode ? 'Admin Login' : t('auth.signIn', 'Sign In')}
           </Button>
         </form>
 
-        <p className="text-center text-sm font-bold text-muted-foreground">
-          {t('auth.noAccount', "Don't have an account?")}{' '}
-          <Link to="/signup" className="text-primary font-extrabold hover:underline">{t('auth.signUp', 'Sign Up')}</Link>
-        </p>
+        {adminMode ? (
+          <p className="text-center text-sm font-bold text-muted-foreground">Admin or super admin account required.</p>
+        ) : (
+          <p className="text-center text-sm font-bold text-muted-foreground">
+            {t('auth.noAccount', "Don't have an account?")}{' '}
+            <Link to="/signup" className="text-primary font-extrabold hover:underline">{t('auth.signUp', 'Sign Up')}</Link>
+          </p>
+        )}
       </div>
       <FloatingSupport />
     </div>
