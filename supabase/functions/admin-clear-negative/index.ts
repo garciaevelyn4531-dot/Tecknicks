@@ -5,7 +5,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const SUPER_ADMIN_EMAIL = 'admin@tecknicks.com';
+const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
 
 async function isAuthorized(req: Request, adminClient: any): Promise<boolean> {
   const authHeader = req.headers.get('Authorization') ?? '';

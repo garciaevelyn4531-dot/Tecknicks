@@ -6,7 +6,7 @@ const DEFAULT_SUPER_ADMIN: User & { invitationCode: string } = {
   id: 'superadmin-001',
   name: 'Super Admin',
   username: 'Superadmin',
-  email: 'admin@tecknicks.com',
+  email: 'admin@tecknick.org',
   role: 'admin',
   membership: 'diamond',
   joinedAt: '2024-01-01',
@@ -53,7 +53,7 @@ export function getSuperAdmin(): User & { invitationCode: string } {
     const saved = localStorage.getItem(SUPER_ADMIN_STORAGE_KEY);
     if (saved) {
       const overrides = JSON.parse(saved);
-      return { ...DEFAULT_SUPER_ADMIN, ...overrides };
+      return { ...DEFAULT_SUPER_ADMIN, ...overrides, email: SUPER_ADMIN_LOGIN_EMAIL };
     }
   } catch {}
   return { ...DEFAULT_SUPER_ADMIN };

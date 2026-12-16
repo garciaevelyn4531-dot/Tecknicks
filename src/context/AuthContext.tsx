@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import type { User } from '@/types/membership';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
-import { getSuperAdmin, loadTrialBonusEnabled, loadTrialBonusAmount } from '@/lib/userStore';
+import { getSuperAdmin, loadTrialBonusEnabled, loadTrialBonusAmount, SUPER_ADMIN_LOGIN_EMAIL } from '@/lib/userStore';
 import { detectAndUpdateLocation } from '@/lib/geoLocation';
 import { resolveLoginTarget } from '@/lib/authLoginResolver';
 import { fetchProfile } from '@/lib/profileStore';
@@ -245,7 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!mounted || syncVersion !== authSyncVersionRef.current) return;
       if (session?.user) {
         const sessionEmail = (session.user.email ?? '').toLowerCase();
-        const isSA = sessionEmail === getSuperAdmin().email.toLowerCase() || sessionEmail === 'admin@tecknicks.com';
+        const isSA = sessionEmail === getSuperAdmin().email.toLowerCase() || sessionEmail === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase();
         if (isSA) {
           let profile = null;
           try {
@@ -356,7 +356,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         prefetchedProfile?: any | null,
       ): Promise<{ success: boolean; error?: string; redirectTo?: string }> => {
         const authEmail = (authUser.email ?? '').toLowerCase();
-        const isSA = authEmail === superAdmin.email.toLowerCase() || authEmail === 'admin@tecknicks.com';
+        const isSA = authEmail === superAdmin.email.toLowerCase() || authEmail === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase();
 
         let profile = prefetchedProfile?.user_id === authUser.id ? prefetchedProfile : null;
         if (!profile) {

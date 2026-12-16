@@ -14,7 +14,7 @@ import { LogIn } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { adminUpdateProfile, fetchAllProfiles, invalidateProfileCache, resolveReferrerCloud, type ProfileData } from '@/lib/profileStore';
-import { getDemoCredentials, setDemoCredentials } from '@/lib/userStore';
+import { getDemoCredentials, setDemoCredentials, SUPER_ADMIN_LOGIN_EMAIL } from '@/lib/userStore';
 import { adjustAdminFunds } from '@/lib/adminFunds.functions';
 
 type UserDisplayRow =
@@ -226,9 +226,8 @@ export default function AdminUsers() {
     }
   }, [users]);
 
-  const SUPER_ADMIN_EMAIL = 'admin@tecknicks.com';
   const eligibleUsers = useMemo(
-    () => users.filter(u => u.email.toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase() && u.role !== 'admin'),
+    () => users.filter(u => u.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase() && u.role !== 'admin'),
     [users]
   );
 

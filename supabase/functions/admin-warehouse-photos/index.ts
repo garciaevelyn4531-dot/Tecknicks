@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const SUPER_ADMIN_EMAIL = 'admin@tecknicks.com';
+const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
 const BUCKET = 'platform-assets';
 const FOLDER = 'warehouse';
 

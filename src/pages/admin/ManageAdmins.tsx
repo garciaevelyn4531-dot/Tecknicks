@@ -6,13 +6,11 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useNavigate } from 'react-router-dom';
-import { getSuperAdmin } from '@/lib/userStore';
+import { getSuperAdmin, SUPER_ADMIN_LOGIN_EMAIL } from '@/lib/userStore';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { fetchAllProfiles, type ProfileData } from '@/lib/profileStore';
-
-const SUPER_ADMIN_EMAIL = 'admin@tecknicks.com';
 
 export default function ManageAdmins() {
   const navigate = useNavigate();
@@ -29,13 +27,13 @@ export default function ManageAdmins() {
   const loadData = async () => {
     const profiles = await fetchAllProfiles();
     // Find super admin cloud profile
-    const saProfile = profiles.find(p => p.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase());
+    const saProfile = profiles.find(p => p.email.toLowerCase() === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
     if (saProfile) setCloudProfile(saProfile);
     // Find all admin profiles (excluding super admin email)
-    const admins = profiles.filter(p => p.role === 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase());
+    const admins = profiles.filter(p => p.role === 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
     setAdminProfiles(admins);
     // All regular users (not admin, not super admin)
-    const regularUsers = profiles.filter(p => p.role !== 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase());
+    const regularUsers = profiles.filter(p => p.role !== 'admin' && p.email.toLowerCase() !== SUPER_ADMIN_LOGIN_EMAIL.toLowerCase());
     setAllUsers(regularUsers);
   };
 
@@ -102,7 +100,7 @@ export default function ManageAdmins() {
       }
     }
 
-    if (user?.id === admin.id || user?.email === SUPER_ADMIN_EMAIL) {
+    if (user?.id === admin.id || user?.email?.toLowerCase() === SUPER_ADMIN_LOGIN_EMAIL.toLowerCase()) {
       updateUser({ name: editForm.name.trim(), username: editForm.username.trim(), email: editForm.email.trim() });
     }
 
@@ -122,24 +120,29 @@ export default function ManageAdmins() {
     toast.success(`${label} copied!`);
   };
 
+  const updateAdminRole = async (profile: ProfileData, role: 'admin' | 'user') => {
+    const { data, error } = await supabase.functions.invoke('admin-update-profile', {
+      body: { userId: profile.user_id, updates: { role } },
+    });
+
+    if (error || data?.success === false) {
+      toast.error(data?.error || error?.message || 'Failed to update admin role');
+      return false;
+    }
+
+    toast.success(role === 'admin' ? `${profile.name} promoted to Admin` : `${profile.name} demoted to User`);
+    await loadData();
+    return true;
+  };
+
   const handlePromoteUser = async (profile: ProfileData) => {
-    await supabase
-      .from('profiles')
-      .update({ role: 'admin' } as any)
-      .eq('user_id', profile.user_id);
-    toast.success(`${profile.name} promoted to Admin`);
+    if (!(await updateAdminRole(profile, 'admin'))) return;
     setPromoteOpen(false);
     setPromoteSearch('');
-    loadData();
   };
 
   const handleDemoteAdmin = async (profile: ProfileData) => {
-    await supabase
-      .from('profiles')
-      .update({ role: 'user' } as any)
-      .eq('user_id', profile.user_id);
-    toast.success(`${profile.name} demoted to User`);
-    loadData();
+    await updateAdminRole(profile, 'user');
   };
 
   const filteredPromoteUsers = allUsers.filter(u =>

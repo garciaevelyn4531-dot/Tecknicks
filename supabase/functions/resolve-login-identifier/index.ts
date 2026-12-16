@@ -53,8 +53,8 @@ Deno.serve(async (req) => {
     }
 
     // Fallback for super admin aliases. The standard password sign-in still validates the password.
-    if (normalizedId === 'superadmin' || normalizedId === 'admin@tecknicks.com') {
-      return json({ email: 'admin@tecknicks.com', profile: null });
+    if (normalizedId === 'superadmin' || normalizedId === 'admin@tecknick.org') {
+      return json({ email: 'admin@tecknick.org', profile: null });
     }
 
     // If it looks like an email, return it directly

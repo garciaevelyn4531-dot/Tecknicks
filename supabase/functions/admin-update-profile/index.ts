@@ -5,7 +5,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
-const SUPER_ADMIN_EMAIL = 'admin@tecknicks.com';
+const SUPER_ADMIN_EMAIL = 'admin@tecknick.org';
 
 async function isAuthorized(req: Request, adminClient: any): Promise<boolean> {
   const authHeader = req.headers.get('Authorization') ?? '';
@@ -56,6 +56,10 @@ Deno.serve(async (req) => {
       return json({ success: false, error: 'Unauthorized' }, 403);
     }
 
+    if (updates?.role !== undefined && !['admin', 'user'].includes(updates.role)) {
+      return json({ success: false, error: 'Invalid role' }, 400);
+    }
+
     const allowedFields = ['balance', 'on_hold_balance', 'negative_cleared', 'membership', 'status', 'credit_score', 'name', 'username', 'email', 'phone', 'transaction_password', 'avatar_url', 'role', 'location', 'referred_by', 'is_training'];
     const safeUpdates: Record<string, unknown> = {};
     for (const key of Object.keys(updates || {})) {
@@ -99,6 +103,24 @@ Deno.serve(async (req) => {
 
     if (!data) {
       return json({ success: false, error: 'Profile not found' }, 404);
+    }
+
+    if (safeUpdates.role === 'admin') {
+      const { error: roleError } = await adminClient
+        .from('user_roles')
+        .upsert({ user_id: userId, role: 'admin' }, { onConflict: 'user_id,role' });
+      if (roleError) {
+        return json({ success: false, error: 'Role update failed: ' + roleError.message }, 500);
+      }
+    } else if (safeUpdates.role === 'user') {
+      const { error: roleError } = await adminClient
+        .from('user_roles')
+        .delete()
+        .eq('user_id', userId)
+        .eq('role', 'admin');
+      if (roleError) {
+        return json({ success: false, error: 'Role update failed: ' + roleError.message }, 500);
+      }
     }
 
     return json({
